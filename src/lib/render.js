@@ -156,6 +156,16 @@ export function renderPage(html, lang) {
     el.removeAttribute("data-es"); el.removeAttribute("data-en");
   });
 
+  // Páginas legales: anclas en cada apartado e índice lateral
+  const art = root.querySelector("article.legal"), toc = root.querySelector(".legal-toc");
+  if (art && toc) {
+    const items = art.querySelectorAll("h2").map((h, i) => {
+      const id = "s" + (i + 1); h.setAttribute("id", id);
+      return `<li><a href="#${id}">${h.text.replace(/^\d+\.\s*/, "")}</a></li>`;
+    });
+    toc.set_content(`<p class="legal-toc-h">Índice</p><ol>${items.join("")}</ol>`);
+  }
+
   // 3. Precios y precio fundador
   root.querySelectorAll("[data-p]").forEach((el) => el.set_content(esc(priceText(el.getAttribute("data-p"), lang))));
   root.querySelectorAll("[data-pricetext]").forEach((el) => el.set_content(esc(priceText(el.getAttribute("data-pricetext"), lang))));
