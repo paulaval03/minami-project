@@ -30,7 +30,12 @@
       materials: "Materiales", noMat: "Aún no hay materiales.", open: "Abrir", download: "Descargar", account: "Tu cuenta",
       changePw: "Cambiar contraseña", currentPw: "Contraseña actual", newPw: "Nueva contraseña", pwChanged: "Contraseña cambiada.",
       tooBig: "El archivo pesa más de 20 MB.", error: "Algo ha fallado. Inténtalo de nuevo.", sending: "Enviando…",
-      emptyTask: "Escribe tu respuesta o adjunta un archivo.", locked: "Esta tarea ya está corregida."
+      emptyTask: "Escribe tu respuesta o adjunta un archivo.", locked: "Esta tarea ya está corregida.",
+      forgot: "¿Has olvidado tu contraseña?", forgotTitle: "Recuperar contraseña", forgotLead: "Escribe el email con el que te diste de alta y te enviaremos un enlace para elegir una contraseña nueva.",
+      sendLink: "Enviar enlace", forgotSent: "Si hay una cuenta con ese email, te acabamos de enviar el enlace. Revisa también la carpeta de spam.", backLogin: "← Volver a entrar",
+      resetTitle: (n) => `Hola, ${n}. Elige una contraseña nueva`, resetBtn: "Guardar y entrar",
+      learnerOf: (n) => `Área de ${n}`, consent: (n) => `Soy el padre, la madre o el tutor legal de ${n} y autorizo que MINAMI PROJECT trate sus datos para darle las clases, según la política de privacidad.`,
+      consentReq: "Para continuar, marca la casilla de autorización.", curUnit: "Vais por la", curUnitMe: "Vas por la", book: "Reservar tutoría", bookHelp: "Reserva tus 2 tutorías de 30 min del mes."
     },
     en: {
       area: "Student area", login: "Sign in", email: "Email", password: "Password", logout: "Sign out",
@@ -51,12 +56,17 @@
       materials: "Materials", noMat: "No materials yet.", open: "Open", download: "Download", account: "Your account",
       changePw: "Change password", currentPw: "Current password", newPw: "New password", pwChanged: "Password changed.",
       tooBig: "The file is larger than 20 MB.", error: "Something went wrong. Please try again.", sending: "Sending…",
-      emptyTask: "Write your answer or attach a file.", locked: "This homework has already been corrected."
+      emptyTask: "Write your answer or attach a file.", locked: "This homework has already been corrected.",
+      forgot: "Forgot your password?", forgotTitle: "Reset your password", forgotLead: "Enter the email you signed up with and we'll send you a link to choose a new password.",
+      sendLink: "Send link", forgotSent: "If there's an account with that email, we've just sent you the link. Check your spam folder too.", backLogin: "← Back to sign in",
+      resetTitle: (n) => `Hi, ${n}. Choose a new password`, resetBtn: "Save and sign in",
+      learnerOf: (n) => `${n}'s area`, consent: (n) => `I am ${n}'s parent or legal guardian and I authorise MINAMI PROJECT to process their data to teach the classes, as set out in the privacy policy.`,
+      consentReq: "To continue, tick the authorisation box.", curUnit: "Currently on", curUnitMe: "You're on", book: "Book a tutorial", bookHelp: "Book your two 30-min tutorials this month."
     }
   };
   const t = (k, ...a) => { const v = T[lang][k]; return typeof v === "function" ? v(...a) : v; };
 
-  let me = null, data = null;
+  let me = null, data = null, status = {};
 
   function setLang(l, persist = true) {
     lang = l;
@@ -88,8 +98,9 @@
           <p class="p-msg" id="lMsg" role="alert"></p>
           <button class="btn btn-ink" type="submit">${t("login")}</button>
         </form>
-        <p class="small muted p-help">${t("loginHelp")}</p>
+        ${status.mailEnabled ? `<p class="p-help"><button type="button" class="link p-linkbtn" id="forgotBtn">${t("forgot")}</button></p>` : `<p class="small muted p-help">${t("loginHelp")}</p>`}
       </section>`;
+    document.getElementById("forgotBtn")?.addEventListener("click", viewForgot);
     document.getElementById("loginForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const m = document.getElementById("lMsg"), btn = e.target.querySelector("button");
@@ -105,6 +116,30 @@
     });
   }
 
+  function viewForgot() {
+    main.innerHTML = `
+      <section class="p-narrow">
+        <h1 class="p-h1">${t("forgotTitle")}</h1>
+        <p class="muted">${t("forgotLead")}</p>
+        <form id="forgotForm" class="p-form" novalidate>
+          <div><label for="fEmail">${t("email")}</label><input id="fEmail" type="email" autocomplete="email" required></div>
+          <p class="p-msg" role="alert"></p>
+          <button class="btn btn-ink" type="submit">${t("sendLink")}</button>
+        </form>
+        <p class="p-help"><button type="button" class="back" id="backLogin">${t("backLogin")}</button></p>
+      </section>`;
+    document.getElementById("backLogin").addEventListener("click", viewLogin);
+    document.getElementById("forgotForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const m = e.target.querySelector(".p-msg"), btn = e.target.querySelector("button");
+      btn.disabled = true;
+      try {
+        await api("/api/forgot", { method: "POST", json: { email: document.getElementById("fEmail").value } });
+        msg(m, t("forgotSent"), true);
+      } catch { msg(m, t("error")); btn.disabled = false; }
+    });
+  }
+
   async function viewActivate(token) {
     let inv;
     try { inv = await api("/api/invite?t=" + encodeURIComponent(token)); }
@@ -112,14 +147,15 @@
     if (!params.get("lang") && inv.lang && inv.lang !== lang) { lang = inv.lang; renderTools(); }
     main.innerHTML = `
       <section class="p-narrow">
-        <h1 class="p-h1">${esc(t("actTitle", inv.name.split(" ")[0]))}</h1>
-        <p class="muted">${t("actLead")}</p>
+        <h1 class="p-h1">${esc(t(inv.reset ? "resetTitle" : "actTitle", inv.name.split(" ")[0]))}</h1>
+        ${inv.reset ? "" : `<p class="muted">${t("actLead")}</p>`}
         <form id="actForm" class="p-form" novalidate>
           <div><label for="aEmail">${t("email")}</label><input id="aEmail" type="email" value="${esc(inv.email)}" autocomplete="username" readonly></div>
           <div><label for="aPw">${t("password")}</label><input id="aPw" type="password" autocomplete="new-password" minlength="10" required><p class="small muted p-hint">${t("pwRule")}</p></div>
           <div><label for="aPw2">${t("pw2")}</label><input id="aPw2" type="password" autocomplete="new-password" required></div>
+          ${inv.learner && !inv.reset ? `<label class="check"><input type="checkbox" id="aConsent"> <span>${esc(t("consent", inv.learner))} <a href="/es/privacidad/" target="_blank" rel="noopener">${lang === "en" ? "Privacy policy (ES)" : "Política de privacidad"}</a></span></label>` : ""}
           <p class="p-msg" id="aMsg" role="alert"></p>
-          <button class="btn btn-ink" type="submit">${t("create")}</button>
+          <button class="btn btn-ink" type="submit">${t(inv.reset ? "resetBtn" : "create")}</button>
         </form>
       </section>`;
     document.getElementById("actForm").addEventListener("submit", async (e) => {
@@ -127,12 +163,14 @@
       const m = document.getElementById("aMsg"), p1 = document.getElementById("aPw").value, p2 = document.getElementById("aPw2").value;
       if (p1.length < 10) return msg(m, t("weak"));
       if (p1 !== p2) return msg(m, t("pwMismatch"));
+      const c = document.getElementById("aConsent");
+      if (c && !c.checked) return msg(m, t("consentReq"));
       try {
-        await api("/api/activate", { method: "POST", json: { token, password: p1 } });
+        await api("/api/activate", { method: "POST", json: { token, password: p1, consent: c ? c.checked : undefined } });
         params.delete("t");
         history.replaceState(null, "", "/portal/");
         await boot();
-      } catch (err) { msg(m, err.code === "invite_invalid" ? t("inviteBad") : t("error")); }
+      } catch (err) { msg(m, err.code === "invite_invalid" ? t("inviteBad") : err.code === "consent_required" ? t("consentReq") : t("error")); }
     });
   }
 
@@ -155,7 +193,11 @@
             <dt>${t("schedule")}</dt><dd>${sched ? richText(sched) : t("tbd")}</dd>
             ${e.group && e.group.start_date ? `<dt>${t("starts")}</dt><dd>${esc(fmtDate(e.group.start_date, lang))}</dd>` : ""}
           </dl>
-          ${e.group && e.group.meet_url ? `<a class="btn btn-ink" href="${esc(safeUrl(e.group.meet_url))}" target="_blank" rel="noopener">${t("joinClass")}</a>` : ""}` : ""}
+          ${e.current_unit ? `<p class="p-unitnow">${t(me.learner ? "curUnit" : "curUnitMe")} <strong>${esc(t("unit", e.current_unit))}</strong></p>` : ""}
+          <div class="btn-row p-row">
+            ${e.group && e.group.meet_url ? `<a class="btn btn-ink" href="${esc(safeUrl(e.group.meet_url))}" target="_blank" rel="noopener">${t("joinClass")}</a>` : ""}
+            ${data.booking_url ? `<a class="btn" href="${esc(safeUrl(data.booking_url))}" target="_blank" rel="noopener" title="${esc(t("bookHelp"))}">${t("book")}</a>` : ""}
+          </div>` : ""}
         ${e.private_n ? `
           <dl class="p-dl">
             <dt>${t("privSchedule")}</dt><dd>${e.private_schedule ? richText(e.private_schedule) : t("tbd")}</dd>
@@ -218,6 +260,7 @@
     const tasks = [...data.assignments].sort((a, b) => (!!a.sub_id - !!b.sub_id) || (!!a.corrected_at - !!b.corrected_at));
     main.innerHTML = `
       <h1 class="p-h1">${esc(t("hello", me.name.split(" ")[0]))}</h1>
+      ${me.learner ? `<p class="lead p-learner">${esc(t("learnerOf", me.learner))}</p>` : ""}
       <section class="p-sec">
         <h2 class="p-h2">${t("contracted")}</h2>
         ${data.enrollments.length ? `<div class="p-cards">${data.enrollments.map(enrollmentCard).join("")}</div>` : `<p class="muted">${t("noEnr")}</p>`}
@@ -259,6 +302,7 @@
 
   async function boot() {
     try { me = (await api("/api/me")).user; } catch { me = null; }
+    if (!me) status = await api("/api/status").catch(() => ({}));
     if (me && me.role === "admin" && !params.get("t")) { location.href = "/portal/admin/"; return; }
     if (me && !params.get("t")) {
       if (me.lang && !params.get("lang")) { lang = me.lang; document.documentElement.lang = lang; }

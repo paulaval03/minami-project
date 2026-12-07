@@ -514,12 +514,14 @@ details.p-box[open] .p-sum{margin-bottom:1rem}
   .p-table td{display:block;border:0;padding:.2rem 0}
   .p-list li{flex-direction:column;gap:.2rem}
 }
-@media (max-width:640px){
-  .p-tabs{display:grid;grid-template-columns:1fr 1fr;width:100%}
-  .p-tabs button{justify-content:center;border-right:0;border-bottom:1px solid var(--line)}
-  .p-tabs button:nth-child(odd){border-right:1px solid var(--line)}
-  .p-tabs button:nth-child(n+3){border-bottom:0}
+@media (max-width:760px){
+  .p-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);width:100%}
+  .p-tabs button{justify-content:center;border:0;background:var(--paper);padding:.75rem .5rem}
+  .p-tabs button:last-child{grid-column:span 2}
 }
+.p-learner{margin:-.2rem 0 0;color:var(--mute)}
+.p-unitnow{margin:.8rem 0 0}
+.p-card .btn-row{margin-top:.4rem}
 /* Acceso al área de alumnos en la cabecera */
 .hdr-portal{display:inline-flex;align-items:center;gap:.4rem;min-height:36px;padding:.35rem .7rem;border:1px solid var(--line);border-radius:2px;color:var(--ink);text-decoration:none;font:500 .88rem var(--sans);white-space:nowrap}
 .hdr-portal:hover{border-color:var(--ink);color:var(--ink)}

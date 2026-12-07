@@ -87,7 +87,7 @@
   async function refresh() { S = await api("/api/admin/overview"); }
 
   function shell(inner) {
-    const tabs = [["alumnos", "Alumnos"], ["grupos", "Grupos"], ["materiales", "Materiales"], ["tareas", "Tareas"]];
+    const tabs = [["alumnos", "Alumnos"], ["grupos", "Grupos"], ["materiales", "Materiales"], ["tareas", "Tareas"], ["ajustes", "Ajustes"]];
     main.innerHTML = `
       <nav class="p-tabs" aria-label="Secciones">
         ${tabs.map(([k, l]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ""}>${l}${k === "tareas" && S.pending ? ` <span class="p-count">${S.pending}</span>` : ""}</button>`).join("")}
@@ -100,6 +100,7 @@
     try { sessionStorage.setItem("mp-tab", k); } catch {}
     if (k === "alumnos") return shell(openStudent ? studentDetail(openStudent) : studentsList());
     if (k === "grupos") return shell(groupsPane());
+    if (k === "ajustes") return shell(settingsPane());
     if (k === "materiales") { const r = await api("/api/admin/materials"); return shell(materialsPane(r.materials)); }
     if (k === "tareas") {
       if (openTask) { const r = await api(`/api/admin/assignments/${openTask.id}/submissions`); return shell(submissionsPane(openTask, r.submissions)); }
@@ -124,7 +125,7 @@
       : `Hola ${inv.name}:\n\nAquí tienes tu enlace para crear tu contraseña y entrar en tu área de alumno (vale 14 días):\n\n${url}\n\nPaula`;
     return `
       <div class="p-invite">
-        <p><strong>Enlace de acceso para ${esc(inv.name)}</strong> <span class="muted small">· vale 14 días y solo una vez</span></p>
+        ${inv.sent ? `<p><strong>Enviado por email a ${esc(inv.email)}.</strong> Si no le llega, cópiale este enlace:</p>` : `<p><strong>Enlace de acceso para ${esc(inv.name)}</strong> <span class="muted small">· vale 14 días y solo una vez</span></p>`}
         <input readonly value="${esc(url)}" aria-label="Enlace de acceso">
         <div class="btn-row p-row">
           <button type="button" class="btn btn-ink p-small" data-copy="${esc(url)}">Copiar enlace</button>
@@ -140,9 +141,12 @@
         <h2 class="p-h2">Nuevo alumno</h2>
         <form id="newStudent" class="p-form p-grid" novalidate>
           <div><label for="nsName">Nombre y apellidos *</label><input id="nsName" name="name" required></div>
-          <div><label for="nsEmail">Email *</label><input id="nsEmail" name="email" type="email" required></div>
+          <div><label for="nsEmail">Email * <span class="muted small">(el mismo con el que paga en Stripe)</span></label><input id="nsEmail" name="email" type="email" required></div>
+          <div class="full"><label for="nsLearner">Si es menor: nombre del niño o niña</label><input id="nsLearner" name="learner" placeholder="Déjalo vacío si es adulto">
+            <p class="small muted p-hint">Con menores, la cuenta es del padre o la madre: pon arriba su nombre y su email. Al activarla tendrá que dar su autorización.</p></div>
           <div><label for="nsLang">Idioma del portal</label><select id="nsLang" name="lang"><option value="es">Español</option><option value="en">Inglés</option></select></div>
           <div><label for="nsNotes">Notas (solo las ves tú)</label><input id="nsNotes" name="notes"></div>
+          ${S.mailEnabled ? `<label class="check full"><input type="checkbox" name="send" checked> Enviarle ya por email el enlace de acceso</label>` : ""}
           <p class="p-msg full" role="alert"></p>
           <div class="full"><button class="btn btn-ink" type="submit">Crear y generar enlace</button></div>
         </form>
@@ -153,7 +157,7 @@
         <div class="tbl-wrap"><table class="p-table">
           <thead><tr><th>Nombre</th><th>Contratado</th><th>Estado</th><th></th></tr></thead>
           <tbody>${S.students.map((s) => `
-            <tr><td><strong>${esc(s.name)}</strong><br><span class="muted small">${esc(s.email)}</span></td>
+            <tr><td><strong>${esc(s.learner || s.name)}</strong>${s.learner ? `<span class="muted small"> · cuenta de ${esc(s.name)}</span>` : ""}<br><span class="muted small">${esc(s.email)}</span></td>
             <td class="small">${enrSummary(s.id)}</td><td>${stateOf(s)}</td>
             <td><button type="button" class="link p-linkbtn" data-student="${s.id}">Abrir</button></td></tr>`).join("")}
           </tbody></table></div>` : `<p class="muted">Aún no hay alumnos.</p>`}
@@ -169,6 +173,8 @@
         <div><label>Clases privadas al mes</label><select name="private_n">
           ${[0, 4, 8].map((n) => `<option value="${n}" ${n === (e?.private_n ?? 0) ? "selected" : ""}>${n ? n + " clases" : "Ninguna"}</option>`).join("")}</select></div>
         <div class="p-if-priv"><label>Horario de las privadas</label><input name="private_schedule" value="${esc(e?.private_schedule || "")}" placeholder="Ej.: martes y jueves 10:00 (hora de España)"></div>
+        <div class="p-if-course"><label>Unidad por la que va</label><input name="current_unit" type="number" min="1" max="99" value="${esc(e?.current_unit ?? "")}" placeholder="Vacío = sin indicar"></div>
+        ${e?.stripe_sub ? `<p class="full small muted">Creado automáticamente al pagar en Stripe. Si cancela, se quita solo cuando termine la suscripción.</p>` : ""}
         <div class="p-if-priv full"><label>Enlace de Meet de las privadas</label><input name="private_meet" value="${esc(e?.private_meet || "")}" placeholder="https://meet.google.com/…"></div>
         <p class="p-msg full" role="alert"></p>
         <div class="full btn-row p-row">
@@ -184,7 +190,8 @@
     const enr = S.enrollments.filter((e) => e.user_id === id);
     return `
       <p><button type="button" class="back" data-back>← Todos los alumnos</button></p>
-      <h2 class="p-h2">${esc(s.name)} ${stateOf(s)}</h2>
+      <h2 class="p-h2">${esc(s.learner || s.name)} ${stateOf(s)}</h2>
+      ${s.learner ? `<p class="muted">Cuenta de ${esc(s.name)} (padre/madre/tutor). ${s.consent_at ? `Autorización dada el ${esc(fmtDate(s.consent_at, "es"))}.` : "Aún no ha dado la autorización (se pide al activar la cuenta)."}</p>` : ""}
       ${inviteBox(lastInvite && lastInvite.id === id ? lastInvite : null)}
       <section class="p-sec">
         <h3 class="p-h3">Lo que tiene contratado</h3>
@@ -195,7 +202,8 @@
       <section class="p-sec">
         <h3 class="p-h3">Datos</h3>
         <form id="editStudent" class="p-form p-grid" data-id="${id}" novalidate>
-          <div><label>Nombre</label><input name="name" value="${esc(s.name)}"></div>
+          <div><label>Nombre${s.learner ? " del padre/madre/tutor" : ""}</label><input name="name" value="${esc(s.name)}"></div>
+          <div><label>Si es menor: nombre del niño o niña</label><input name="learner" value="${esc(s.learner || "")}"></div>
           <div><label>Email</label><input name="email" type="email" value="${esc(s.email)}"></div>
           <div><label>Idioma del portal</label><select name="lang"><option value="es" ${s.lang === "es" ? "selected" : ""}>Español</option><option value="en" ${s.lang === "en" ? "selected" : ""}>Inglés</option></select></div>
           <div><label>Notas</label><input name="notes" value="${esc(s.notes || "")}"></div>
@@ -203,10 +211,33 @@
           <p class="p-msg full" role="alert"></p>
           <div class="full btn-row p-row">
             <button class="btn btn-ink p-small" type="submit">Guardar</button>
-            <button class="btn p-small" type="button" data-invite="${id}">${s.activated ? "Enlace para nueva contraseña" : "Nuevo enlace de acceso"}</button>
+            <button class="btn p-small" type="button" data-invite="${id}">${s.activated ? "Enlace para nueva contraseña" : "Nuevo enlace de acceso"}${S.mailEnabled ? " (se envía por email)" : ""}</button>
             <button class="btn p-small p-danger" type="button" data-del-student="${id}">Eliminar alumno</button>
           </div>
         </form>
+      </section>`;
+  }
+
+  /* --- Ajustes --- */
+  function settingsPane() {
+    const st = S.settings || {};
+    const on = (x) => x ? '<span class="p-st p-st-done">Conectado</span>' : '<span class="p-st p-st-todo">Sin conectar</span>';
+    return `
+      <section class="p-sec"><h2 class="p-h2">Ajustes</h2>
+        <form id="settingsForm" class="p-form p-grid" novalidate>
+          <div class="full"><label>Enlace para reservar tutorías</label><input name="booking_url" value="${esc(st.booking_url || "")}" placeholder="https://calendar.app.google/…">
+            <p class="small muted p-hint">Tu página de citas de Google Calendar u otra. Los alumnos de curso verán el botón «Reservar tutoría». Vacío = no se muestra.</p></div>
+          <div class="full"><label>Email donde recibes los avisos</label><input name="notify_email" type="email" value="${esc(st.notify_email || "")}">
+            <p class="small muted p-hint">Entregas nuevas, matrículas, bajas y pagos fallidos.</p></div>
+          <p class="p-msg full" role="alert"></p>
+          <div class="full"><button class="btn btn-ink" type="submit">Guardar</button></div>
+        </form>
+      </section>
+      <section class="p-sec"><h2 class="p-h2">Conexiones</h2>
+        <table class="p-table"><tbody>
+          <tr><td><strong>Emails (Brevo)</strong><br><span class="muted small">Enlaces de acceso, avisos de tareas y correcciones, recuperar contraseña</span></td><td>${on(S.mailEnabled)}</td></tr>
+          <tr><td><strong>Pagos (Stripe)</strong><br><span class="muted small">Alta automática al pagar y baja al terminar la suscripción</span></td><td>${on(S.stripeEnabled)}</td></tr>
+        </tbody></table>
       </section>`;
   }
 
@@ -292,6 +323,7 @@
         <div><label>Título *</label><input name="title" value="${esc(a?.title || "")}" required></div>
         <div><label>Fecha límite</label><input name="due" type="date" value="${esc(a?.due || "")}"></div>
         <div class="full"><label>Instrucciones</label><textarea name="instructions">${esc(a?.instructions || "")}</textarea></div>
+        ${!a && S.mailEnabled ? `<label class="check full"><input type="checkbox" name="notify" checked> Avisar por email a los alumnos</label>` : ""}
         <p class="p-msg full" role="alert"></p>
         <div class="full btn-row p-row"><button class="btn btn-ink" type="submit">${a ? "Guardar cambios" : "Publicar tarea"}</button>
         ${a ? `<button class="btn" type="button" data-cancel-task>Cancelar</button>` : ""}</div>
@@ -374,8 +406,8 @@
       if ("back" in d) { openStudent = null; lastInvite = null; return show("alumnos"); }
       if (d.invite) {
         const s = S.students.find((x) => x.id === Number(d.invite));
-        const r = await api(`/api/admin/students/${d.invite}/invite`, { method: "POST" });
-        lastInvite = { id: s.id, token: r.invite, name: s.name.split(" ")[0], email: s.email, lang: s.lang };
+        const r = await api(`/api/admin/students/${d.invite}/invite`, { method: "POST", json: { send: S.mailEnabled } });
+        lastInvite = { id: s.id, token: r.invite, name: s.name.split(" ")[0], email: s.email, lang: s.lang, sent: r.sent };
         return show("alumnos");
       }
       if (d.delStudent) {
@@ -408,19 +440,23 @@
     btn.disabled = true; msg(m, "");
     try {
       if (f.id === "newStudent") {
-        const r = await api("/api/admin/students", { method: "POST", json: { name: el.name.value, email: el.email.value, lang: el.lang.value, notes: el.notes.value } });
-        lastInvite = { id: r.id, token: r.invite, name: el.name.value.trim().split(" ")[0], email: el.email.value.trim(), lang: el.lang.value };
+        const r = await api("/api/admin/students", { method: "POST", json: { name: el.name.value, email: el.email.value, learner: el.learner.value, lang: el.lang.value, notes: el.notes.value, send: !!el.send?.checked } });
+        lastInvite = { id: r.id, token: r.invite, name: el.name.value.trim().split(" ")[0], email: el.email.value.trim(), lang: el.lang.value, sent: r.sent };
         await refresh(); openStudent = r.id; return show("alumnos");
       }
       if (f.id === "editStudent") {
-        await api(`/api/admin/students/${f.dataset.id}`, { method: "PUT", json: { name: el.name.value, email: el.email.value, lang: el.lang.value, notes: el.notes.value, active: el.active.checked } });
+        await api(`/api/admin/students/${f.dataset.id}`, { method: "PUT", json: { name: el.name.value, email: el.email.value, learner: el.learner.value, lang: el.lang.value, notes: el.notes.value, active: el.active.checked } });
         await refresh(); show("alumnos"); return;
       }
       if (f.classList.contains("p-enr")) {
-        const payload = { user_id: f.dataset.user, program: el.program.value, group_id: el.program.value === "private" ? null : el.group_id.value, private_n: el.private_n.value, private_schedule: el.private_schedule.value, private_meet: el.private_meet.value };
+        const payload = { user_id: f.dataset.user, program: el.program.value, group_id: el.program.value === "private" ? null : el.group_id.value, private_n: el.private_n.value, private_schedule: el.private_schedule.value, private_meet: el.private_meet.value, current_unit: el.program.value === "private" ? null : el.current_unit.value };
         if (payload.program === "private" && payload.private_n === "0") { msg(m, "Para clases privadas sueltas elige 4 u 8 clases."); btn.disabled = false; return; }
         await api(f.dataset.enr ? `/api/admin/enrollments/${f.dataset.enr}` : "/api/admin/enrollments", { method: f.dataset.enr ? "PUT" : "POST", json: payload });
         await refresh(); return show("alumnos");
+      }
+      if (f.id === "settingsForm") {
+        await api("/api/admin/settings", { method: "PUT", json: { booking_url: el.booking_url.value, notify_email: el.notify_email.value } });
+        await refresh(); show("ajustes"); return;
       }
       if (f.id === "groupForm") {
         const payload = { name: el.name.value, program: el.program.value, schedule_es: el.schedule_es.value, schedule_en: el.schedule_en.value, meet_url: el.meet_url.value, start_date: el.start_date.value, active: el.active.checked };
@@ -444,7 +480,7 @@
       if (f.id === "taskForm") {
         const tgt = readTarget(f);
         if (tgt.user_id === null && f.querySelector("[name=mode]:checked").value === "user") throw { code: "invalid" };
-        await api(f.dataset.id ? `/api/admin/assignments/${f.dataset.id}` : "/api/admin/assignments", { method: f.dataset.id ? "PUT" : "POST", json: { ...tgt, title: el.title.value, due: el.due.value, instructions: el.instructions.value } });
+        await api(f.dataset.id ? `/api/admin/assignments/${f.dataset.id}` : "/api/admin/assignments", { method: f.dataset.id ? "PUT" : "POST", json: { ...tgt, title: el.title.value, due: el.due.value, instructions: el.instructions.value, notify: !!el.notify?.checked } });
         editTask = null; return show("tareas");
       }
       if (f.classList.contains("p-fbform")) {

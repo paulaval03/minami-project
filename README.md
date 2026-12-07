@@ -60,3 +60,9 @@ Cada cambio que subas a GitHub se publica solo.
 - Primera vez: en Cloudflare → el Worker → Settings → Variables and Secrets, crea un **Secret** `SETUP_KEY` con una clave larga. Entra en `/portal/admin/`, pon esa clave y crea la cuenta de la profesora. Después del alta, la clave ya no sirve para nada.
 - Botón «Suscripción y facturas» del alumno: pega el enlace de inicio de sesión del portal de cliente de Stripe en `CONFIG.stripePortal`.
 - Probar en local: crea `.dev.vars` con `SETUP_KEY=lo-que-quieras`, ejecuta `npm run build` y `npx wrangler dev`.
+
+### Conexiones opcionales (Secrets del Worker en Cloudflare)
+
+- `BREVO_API_KEY`: emails del área de alumnos (enlaces de acceso, recuperar contraseña, avisos). Sin ella, el portal funciona igual pero sin emails.
+- `STRIPE_WEBHOOK_SECRET`: webhook de Stripe en `https://minami-project.com/api/stripe/webhook` con los eventos `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted` e `invoice.payment_failed`. Al pagar se crea el alumno con lo contratado; al terminar la suscripción se le quita y, si no le queda nada, se desactiva su cuenta.
+- El formulario de la web añade `client_reference_id` al enlace de pago (`<curso>_<privadas>_<idioma>`). El Worker comprueba que el importe coincide con `CONFIG.prices`; si cambias precios en Stripe, cámbialos también allí.

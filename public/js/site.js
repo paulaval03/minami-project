@@ -164,7 +164,8 @@
       send(D.forms.contact, fd).then(function () {
         if (link) {
           // Stripe Payment Link: una sola suscripción con el curso y, si las hay, las clases privadas
-          location.href = link + (link.indexOf("?") > -1 ? "&" : "?") + "prefilled_email=" + encodeURIComponent(form.email.value);
+          location.href = link + (link.indexOf("?") > -1 ? "&" : "?") + "prefilled_email=" + encodeURIComponent(form.email.value) +
+            "&client_reference_id=" + encodeURIComponent(key.replace(":", "_") + "_" + D.lang);
           return;
         }
         form.hidden = true;

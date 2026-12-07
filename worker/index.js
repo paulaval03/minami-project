@@ -1,3 +1,4 @@
+import { CONFIG, PROGRAMS } from "../src/data/site.js";
 /* MINAMI PROJECT — Worker del área de alumnos.
    Sirve la web estática (env.ASSETS) y la API del portal en /api/*.
    Datos: D1 (env.DB). Archivos: Workers KV (env.FILES). */
@@ -6,7 +7,7 @@ const SESSION_DAYS = 30;
 const INVITE_DAYS = 14;
 const MAX_FILE = 20 * 1024 * 1024;           // 20 MB por archivo
 const PBKDF2_ITER = 100000;
-const PROGRAM_IDS = ["es-a1a2", "es-b11", "es-b12", "es-b2", "ja-n5", "ja-n4", "private"];
+const PROGRAM_IDS = [...PROGRAMS.map((p) => p.id), "private"];
 
 /* ---------- Esquema ---------- */
 const SCHEMA = [
@@ -27,15 +28,34 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS submissions (id INTEGER PRIMARY KEY AUTOINCREMENT, assignment_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
      text TEXT, filename TEXT, mime TEXT, size INTEGER, submitted_at INTEGER NOT NULL,
      feedback TEXT, fb_filename TEXT, fb_mime TEXT, fb_size INTEGER, corrected_at INTEGER, UNIQUE(assignment_id, user_id))`,
+  `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE INDEX IF NOT EXISTS ix_enr_user ON enrollments(user_id)`,
   `CREATE INDEX IF NOT EXISTS ix_sess_user ON sessions(user_id)`,
   `CREATE INDEX IF NOT EXISTS ix_fail ON login_fails(email, ts)`
 ];
+// Columnas añadidas después de la primera versión (se crean solas en bases ya existentes)
+const COLUMNS = {
+  users: { learner: "TEXT", consent_at: "INTEGER", stripe_customer: "TEXT" },
+  enrollments: { current_unit: "INTEGER", stripe_sub: "TEXT" }
+};
 let schemaReady = false;
 async function ensureSchema(db) {
   if (schemaReady) return;
   await db.batch(SCHEMA.map((s) => db.prepare(s)));
+  for (const [table, cols] of Object.entries(COLUMNS)) {
+    const { results } = await db.prepare(`PRAGMA table_info(${table})`).all();
+    const have = new Set(results.map((r) => r.name));
+    for (const [c, type] of Object.entries(cols)) if (!have.has(c)) await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${c} ${type}`).run();
+  }
+  await db.prepare(`CREATE INDEX IF NOT EXISTS ix_enr_sub ON enrollments(stripe_sub)`).run();
   schemaReady = true;
+}
+
+/* ---------- Ajustes (los edita la profesora en el panel) ---------- */
+async function getSettings(env) {
+  const { results } = await env.DB.prepare(`SELECT key, value FROM settings`).all();
+  const o = Object.fromEntries(results.map((r) => [r.key, r.value]));
+  return { booking_url: o.booking_url || "", notify_email: o.notify_email || env.NOTIFY_EMAIL || "hola@minami-project.com" };
 }
 
 /* ---------- Utilidades ---------- */
@@ -92,7 +112,7 @@ async function currentUser(req, env) {
   const tok = readCookie(req, SESSION_COOKIE);
   if (!tok) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.email, u.name, u.role, u.lang, u.active, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`
+    `SELECT u.id, u.email, u.name, u.role, u.lang, u.active, u.learner, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`
   ).bind(await sha256(tok)).first();
   if (!row || row.expires_at < now() || !row.active) return null;
   return row;
@@ -111,7 +131,7 @@ async function newInvite(env, userId) {
   ]);
   return tok;
 }
-const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, lang: u.lang });
+const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, lang: u.lang, learner: u.learner || "" });
 
 /* ---------- Archivos (KV) ---------- */
 async function putFile(req, env, key) {
@@ -136,6 +156,71 @@ async function sendFile(env, key, filename, mime) {
       "x-content-type-options": "nosniff"
     }
   });
+}
+
+/* ---------- Correo (Brevo) ---------- */
+const mailEnabled = (env) => !!env.BREVO_API_KEY;
+const escHtml = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function sendMail(env, { to, name, subject, lines, button }) {
+  if (!mailEnabled(env) || !to) return false;
+  const from = env.MAIL_FROM || "hola@minami-project.com";
+  const text = lines.join("\n\n") + (button ? `\n\n${button.label}: ${button.url}` : "") + "\n\n— MINAMI PROJECT";
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.55;color:#1c1b19;max-width:560px">
+    ${lines.map((l) => `<p style="margin:0 0 14px">${escHtml(l).replace(/\n/g, "<br>")}</p>`).join("")}
+    ${button ? `<p style="margin:22px 0"><a href="${escHtml(button.url)}" style="background:#1c1b19;color:#f1ede5;padding:12px 20px;text-decoration:none;display:inline-block">${escHtml(button.label)}</a></p>
+    <p style="font-size:13px;color:#6c685f;margin:0 0 14px">${escHtml(button.url)}</p>` : ""}
+    <p style="margin:24px 0 0;font-size:14px;color:#6c685f">MINAMI PROJECT · minami-project.com</p></div>`;
+  try {
+    const r = await fetch(env.BREVO_API_URL || "https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": env.BREVO_API_KEY, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        sender: { name: "MINAMI PROJECT", email: from }, replyTo: { email: from, name: "MINAMI PROJECT" },
+        to: [{ email: to, name: name || to }], subject, htmlContent: html, textContent: text
+      })
+    });
+    if (!r.ok) console.error("brevo", r.status, await r.text());
+    return r.ok;
+  } catch (e) { console.error("brevo", e); return false; }
+}
+
+const MAIL = {
+  invite: (lang, name, url) => lang === "en"
+    ? { subject: "Your MINAMI PROJECT student area", lines: [`Hi ${name},`, "Here is your link to create your password and enter your student area, where you'll find your schedule, class link, materials and homework. It is valid for 14 days."], button: { label: "Create my password", url } }
+    : { subject: "Tu área de alumno de MINAMI PROJECT", lines: [`Hola, ${name}:`, "Aquí tienes tu enlace para crear tu contraseña y entrar en tu área de alumno, donde verás tu horario, el enlace de clase, los materiales y las tareas. Vale 14 días."], button: { label: "Crear mi contraseña", url } },
+  reset: (lang, name, url) => lang === "en"
+    ? { subject: "Reset your MINAMI PROJECT password", lines: [`Hi ${name},`, "Use this link to choose a new password. It is valid for 14 days and can only be used once. If you didn't ask for it, ignore this email."], button: { label: "Choose a new password", url } }
+    : { subject: "Nueva contraseña de MINAMI PROJECT", lines: [`Hola, ${name}:`, "Usa este enlace para elegir una contraseña nueva. Vale 14 días y solo una vez. Si no lo has pedido tú, ignora este correo."], button: { label: "Elegir contraseña nueva", url } },
+  task: (lang, name, title, due, url) => lang === "en"
+    ? { subject: `New homework: ${title}`, lines: [`Hi ${name},`, `You have new homework in your student area: “${title}”${due ? `, due by ${due}` : ""}.`], button: { label: "See homework", url } }
+    : { subject: `Nueva tarea: ${title}`, lines: [`Hola, ${name}:`, `Tienes una tarea nueva en tu área de alumno: «${title}»${due ? `, para entregar antes del ${due}` : ""}.`], button: { label: "Ver la tarea", url } },
+  corrected: (lang, name, title, url) => lang === "en"
+    ? { subject: `Your homework has been corrected: ${title}`, lines: [`Hi ${name},`, `Your teacher has corrected “${title}”. You'll find her notes in your student area.`], button: { label: "See correction", url } }
+    : { subject: `Tarea corregida: ${title}`, lines: [`Hola, ${name}:`, `Tu profesora ha corregido «${title}». Tienes sus comentarios en tu área de alumno.`], button: { label: "Ver la corrección", url } }
+};
+const firstName = (u) => (u.name || "").split(" ")[0] || u.name;
+const portalUrl = (origin, lang) => `${origin}/portal/?lang=${lang === "en" ? "en" : "es"}`;
+const inviteUrl = (origin, tok, lang) => `${origin}/portal/?t=${encodeURIComponent(tok)}&lang=${lang === "en" ? "en" : "es"}`;
+async function notifyTeacher(env, subject, lines, origin) {
+  const st = await getSettings(env);
+  return sendMail(env, { to: st.notify_email, name: "Paula", subject, lines, button: { label: "Abrir el panel", url: `${origin}/portal/admin/` } });
+}
+
+async function notifyStudents(env, t, title, due, origin) {
+  let rows;
+  if (t.user_id) rows = (await env.DB.prepare(`SELECT * FROM users WHERE id = ? AND active = 1`).bind(t.user_id).all()).results;
+  else {
+    const progSql = t.program === "private" ? `e.private_n > 0` : `e.program = ?`;
+    const args = t.program === "private" ? [] : [t.program];
+    const grp = t.group_id ? ` AND e.group_id = ?` : "";
+    if (t.group_id) args.push(t.group_id);
+    rows = (await env.DB.prepare(`SELECT DISTINCT u.* FROM users u JOIN enrollments e ON e.user_id = u.id WHERE u.active = 1 AND u.pw IS NOT NULL AND ${progSql}${grp}`).bind(...args).all()).results;
+  }
+  for (const u of rows) {
+    const dueTxt = due ? new Date(due + "T12:00:00").toLocaleDateString(u.lang === "en" ? "en-GB" : "es-ES", { day: "numeric", month: "long" }) : "";
+    await sendMail(env, { to: u.email, name: u.name, ...MAIL.task(u.lang, firstName(u), title, dueTxt, portalUrl(origin, u.lang)) });
+  }
 }
 
 /* ---------- Visibilidad para un alumno ---------- */
@@ -164,11 +249,133 @@ async function canSeeItem(env, table, id, userId) {
   return env.DB.prepare(`SELECT * FROM ${table} WHERE id = ? AND ${s.sql}`).bind(id, ...s.args).first();
 }
 
+/* ---------- Stripe (webhook) ---------- */
+// Precio mensual esperado de cada combinación, en céntimos (sale de CONFIG.prices de la web)
+function expectedCents(program, n) {
+  const p = PROGRAMS.find((x) => x.id === program);
+  const base = program === "private" ? 0 : p ? CONFIG.prices[p.price] : null;
+  const extra = n ? CONFIG.prices["priv" + n] : 0;
+  if (base === null || base === undefined || extra === undefined) return null;
+  return Math.round((base + extra) * 100);
+}
+function parseRef(ref) {
+  // Formato: <curso>_<privadas>_<idioma>, p. ej. "es-a1a2_4_en" o "private_8_es"
+  const m = /^([a-z0-9-]+)_(0|4|8)_(es|en)$/.exec(ref || "");
+  if (!m || !PROGRAM_IDS.includes(m[1])) return null;
+  const n = Number(m[2]);
+  if (m[1] === "private" && !n) return null;
+  if (m[1].startsWith("ja-") && n) return null;
+  return { program: m[1], n, lang: m[3] };
+}
+async function verifyStripe(req, secret) {
+  const sig = req.headers.get("stripe-signature") || "";
+  const raw = await req.text();
+  let t = null; const v1 = [];
+  for (const kv of sig.split(",")) { const [k, v] = kv.split("="); if (k === "t") t = v; if (k === "v1") v1.push(v); }
+  if (!t || !v1.length || Math.abs(Date.now() / 1000 - Number(t)) > 300) return null;
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`${t}.${raw}`)));
+  const hex = [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
+  if (!v1.some((x) => x.length === hex.length && safeEqual(enc.encode(x), enc.encode(hex)))) return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+const fmtDay = (sec) => sec ? new Date(sec * 1000).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Madrid" }) : "";
+const comboText = (program, n) => program === "private" ? `${n} clases privadas/mes` : `${PROGRAMS.find((p) => p.id === program)?.level || program}${n ? ` + ${n} privadas/mes` : ""}`;
+
+async function stripeWebhook(req, env, url, ctx) {
+  if (!env.STRIPE_WEBHOOK_SECRET) return err(503, "stripe_disabled");
+  const ev = await verifyStripe(req, env.STRIPE_WEBHOOK_SECRET);
+  if (!ev) return err(400, "bad_signature");
+  await ensureSchema(env.DB);
+  const o = ev.data?.object || {};
+  const later = (p) => ctx.waitUntil(p.catch((e) => console.error(e)));
+
+  if (ev.type === "checkout.session.completed" && o.mode === "subscription" && o.subscription) {
+    const email = str(o.customer_details?.email || o.customer_email, 200).toLowerCase();
+    if (!validEmail(email)) return json({ ok: true, skipped: "no_email" });
+    const dup = await env.DB.prepare(`SELECT id FROM enrollments WHERE stripe_sub = ?`).bind(o.subscription).first();
+    if (dup) return json({ ok: true, duplicate: true });
+    const ref = parseRef(o.client_reference_id);
+    const amountOk = ref && o.amount_subtotal === expectedCents(ref.program, ref.n);
+    const lang = ref ? ref.lang : (String(o.locale || "").startsWith("es") ? "es" : "en");
+    let u = await env.DB.prepare(`SELECT * FROM users WHERE email = ?`).bind(email).first();
+    if (u && u.role !== "student") return json({ ok: true, skipped: "not_student" });
+    if (!u) {
+      u = await env.DB.prepare(`INSERT INTO users (email, name, lang, stripe_customer, created_at) VALUES (?, ?, ?, ?, ?) RETURNING *`)
+        .bind(email, str(o.customer_details?.name, 120) || email, lang, str(o.customer, 100), now()).first();
+    } else {
+      await env.DB.prepare(`UPDATE users SET active = 1, stripe_customer = ? WHERE id = ?`).bind(str(o.customer, 100), u.id).run();
+    }
+    if (amountOk) {
+      await env.DB.prepare(`INSERT INTO enrollments (user_id, program, private_n, stripe_sub, created_at) VALUES (?, ?, ?, ?, ?)`)
+        .bind(u.id, ref.program, ref.n, o.subscription, now()).run();
+    } else {
+      // No sabemos con certeza qué ha comprado: se guarda la suscripción en una nota y la profesora lo revisa
+      await env.DB.prepare(`UPDATE users SET notes = trim(coalesce(notes, '') || ' [Stripe ' || ? || ': revisar lo contratado]') WHERE id = ?`).bind(o.subscription, u.id).run();
+    }
+    let invited = false;
+    if (!u.pw) {
+      const tok = await newInvite(env, u.id);
+      const m = MAIL.invite(u.lang || lang, firstName(u), inviteUrl(url.origin, tok, u.lang || lang));
+      invited = await sendMail(env, { to: email, name: u.name, ...m });
+    }
+    later(notifyTeacher(env, `Nueva matrícula: ${u.name}`, [
+      `${u.name} (${email}) acaba de pagar en Stripe.`,
+      amountOk ? `Lo contratado: ${comboText(ref.program, ref.n)}. Ya está en su ficha; solo falta asignarle grupo${ref.n ? " y el horario de las privadas" : ""}.`
+               : "No he podido saber con seguridad qué ha contratado (pagó sin pasar por el formulario de la web o el importe no coincide). Revísalo en Stripe y añádelo en su ficha.",
+      invited ? "Le ha llegado por email su enlace para crear la contraseña." : u.pw ? "Ya tenía cuenta en el área de alumnos." : "No se ha podido enviar el email de acceso: genera el enlace desde su ficha y envíaselo."
+    ], url.origin));
+    return json({ ok: true });
+  }
+
+  if (ev.type === "customer.subscription.updated") {
+    const was = ev.data?.previous_attributes || {};
+    const enr = await env.DB.prepare(`SELECT u.name, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.stripe_sub = ?`).bind(o.id).first();
+    const end = o.cancel_at || o.current_period_end || o.items?.data?.[0]?.current_period_end;
+    if (enr && o.cancel_at_period_end && was.cancel_at_period_end === false) {
+      later(notifyTeacher(env, `Baja solicitada: ${enr.name}`, [`${enr.name} (${enr.email}) ha cancelado su suscripción.`, `Sigue teniendo acceso hasta el ${fmtDay(end)}; ese día su cuenta se desactiva sola.`], url.origin));
+    }
+    if (enr && o.cancel_at_period_end === false && was.cancel_at_period_end === true) {
+      later(notifyTeacher(env, `Baja anulada: ${enr.name}`, [`${enr.name} (${enr.email}) ha anulado la cancelación. Su suscripción sigue activa.`], url.origin));
+    }
+    return json({ ok: true });
+  }
+
+  if (ev.type === "customer.subscription.deleted") {
+    const enr = await env.DB.prepare(`SELECT e.id, e.user_id, u.name, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.stripe_sub = ?`).bind(o.id).first();
+    if (!enr) return json({ ok: true, skipped: "unknown_sub" });
+    await env.DB.prepare(`DELETE FROM enrollments WHERE stripe_sub = ?`).bind(o.id).run();
+    const left = await env.DB.prepare(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ?`).bind(enr.user_id).first();
+    if (!left.n) {
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE users SET active = 0 WHERE id = ?`).bind(enr.user_id),
+        env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(enr.user_id)
+      ]);
+    }
+    later(notifyTeacher(env, `Suscripción terminada: ${enr.name}`, [
+      `La suscripción de ${enr.name} (${enr.email}) ha terminado.`,
+      left.n ? "Le he quitado ese curso de su ficha; conserva lo demás que tiene contratado." : "Su cuenta del área de alumnos está desactivada. Sus entregas se conservan; si quieres borrarlo del todo, hazlo desde su ficha."
+    ], url.origin));
+    return json({ ok: true });
+  }
+
+  if (ev.type === "invoice.payment_failed") {
+    const email = str(o.customer_email, 200);
+    later(notifyTeacher(env, `Pago fallido: ${o.customer_name || email}`, [`Stripe no ha podido cobrar la cuota de ${o.customer_name || ""} (${email}).`, "Stripe reintentará el cobro y le avisará. Si al final no paga, la suscripción se cancelará y su cuenta se desactivará sola."], url.origin));
+    return json({ ok: true });
+  }
+
+  return json({ ok: true, ignored: ev.type });
+}
+
 /* ---------- Rutas ---------- */
-async function api(req, env, url) {
+async function api(req, env, url, ctx) {
   const path = url.pathname.replace(/\/+$/, "");
   const m = req.method;
   const seg = path.split("/").slice(2); // tras /api
+
+  // Webhook de Stripe: va firmado y no viene de nuestra web
+  if (path === "/api/stripe/webhook" && m === "POST") return stripeWebhook(req, env, url, ctx);
 
   // Protección CSRF: toda escritura debe venir de nuestra propia web
   if (m !== "GET" && m !== "HEAD") {
@@ -181,7 +388,7 @@ async function api(req, env, url) {
   /* --- Públicas --- */
   if (path === "/api/status" && m === "GET") {
     const admin = await env.DB.prepare(`SELECT id FROM users WHERE role = 'admin' LIMIT 1`).first();
-    return json({ needsSetup: !admin, setupEnabled: !!env.SETUP_KEY });
+    return json({ needsSetup: !admin, setupEnabled: !!env.SETUP_KEY, mailEnabled: mailEnabled(env) });
   }
 
   if (path === "/api/setup" && m === "POST") {
@@ -227,12 +434,32 @@ async function api(req, env, url) {
     return json({ ok: true }, 200, { "set-cookie": cookie(SESSION_COOKIE, "", 0) });
   }
 
+  if (path === "/api/forgot" && m === "POST") {
+    const b = await body(req);
+    const email = str(b.email, 200).toLowerCase();
+    if (!mailEnabled(env)) return err(503, "mail_disabled");
+    if (!validEmail(email)) return err(400, "invalid");
+    const key = "forgot:" + email;
+    const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM login_fails WHERE email = ? AND ts > ?`).bind(key, now() - 3600e3).first();
+    if (n.n < 3) {
+      await env.DB.prepare(`INSERT INTO login_fails (email, ts) VALUES (?, ?)`).bind(key, now()).run();
+      const u = await env.DB.prepare(`SELECT * FROM users WHERE email = ? AND active = 1`).bind(email).first();
+      if (u) {
+        const tok = await newInvite(env, u.id);
+        const m2 = (u.pw ? MAIL.reset : MAIL.invite)(u.lang, firstName(u), inviteUrl(url.origin, tok, u.lang));
+        ctx.waitUntil(sendMail(env, { to: u.email, name: u.name, ...m2 }));
+      }
+    }
+    // Siempre la misma respuesta: no revela si el email tiene cuenta
+    return json({ ok: true });
+  }
+
   if (path === "/api/invite" && m === "GET") {
     const tok = url.searchParams.get("t") || "";
-    const row = await env.DB.prepare(`SELECT u.name, u.email, u.lang, i.expires_at FROM invites i JOIN users u ON u.id = i.user_id WHERE i.token = ?`)
+    const row = await env.DB.prepare(`SELECT u.name, u.email, u.lang, u.learner, u.pw IS NOT NULL AS has_pw, i.expires_at FROM invites i JOIN users u ON u.id = i.user_id WHERE i.token = ?`)
       .bind(await sha256(tok)).first();
     if (!row || row.expires_at < now()) return err(404, "invite_invalid");
-    return json({ name: row.name, email: row.email, lang: row.lang });
+    return json({ name: row.name, email: row.email, lang: row.lang, learner: row.learner || "", reset: !!row.has_pw });
   }
 
   if (path === "/api/activate" && m === "POST") {
@@ -240,10 +467,12 @@ async function api(req, env, url) {
     const password = typeof b.password === "string" ? b.password : "";
     if (password.length < 10 || password.length > 500) return err(400, "weak_password");
     const th = await sha256(str(b.token, 200));
-    const row = await env.DB.prepare(`SELECT * FROM invites WHERE token = ?`).bind(th).first();
+    const row = await env.DB.prepare(`SELECT i.*, u.learner, u.consent_at FROM invites i JOIN users u ON u.id = i.user_id WHERE i.token = ?`).bind(th).first();
     if (!row || row.expires_at < now()) return err(404, "invite_invalid");
+    // Cuenta de un menor: el padre, la madre o el tutor legal debe dar su consentimiento
+    if (row.learner && !row.consent_at && b.consent !== true) return err(400, "consent_required");
     await env.DB.batch([
-      env.DB.prepare(`UPDATE users SET pw = ?, active = 1 WHERE id = ?`).bind(await hashPassword(password), row.user_id),
+      env.DB.prepare(`UPDATE users SET pw = ?, active = 1, consent_at = coalesce(consent_at, ?) WHERE id = ?`).bind(await hashPassword(password), row.learner ? now() : null, row.user_id),
       env.DB.prepare(`DELETE FROM invites WHERE user_id = ?`).bind(row.user_id),
       env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(row.user_id)
     ]);
@@ -284,8 +513,9 @@ async function api(req, env, url) {
        WHERE ${sa.sql} ORDER BY a.due IS NULL, a.due, a.id`
     ).bind(user.id, ...sa.args).all();
     return json({
+      booking_url: (await getSettings(env)).booking_url,
       enrollments: scope.enr.map((e) => ({
-        id: e.id, program: e.program, private_n: e.private_n, private_schedule: e.private_schedule, private_meet: e.private_meet,
+        id: e.id, program: e.program, private_n: e.private_n, private_schedule: e.private_schedule, private_meet: e.private_meet, current_unit: e.current_unit,
         group: e.group_id ? { name: e.g_name, schedule_es: e.schedule_es, schedule_en: e.schedule_en, meet_url: e.meet_url, start_date: e.start_date } : null
       })),
       materials, assignments
@@ -295,13 +525,14 @@ async function api(req, env, url) {
   if (seg[0] === "assignments" && seg[2] === "submit" && m === "POST") {
     const a = await canSeeItem(env, "assignments", Number(seg[1]), user.id);
     if (!a) return err(404, "not_found");
-    const prev = await env.DB.prepare(`SELECT corrected_at FROM submissions WHERE assignment_id = ? AND user_id = ?`).bind(a.id, user.id).first();
+    const prev = await env.DB.prepare(`SELECT id, corrected_at FROM submissions WHERE assignment_id = ? AND user_id = ?`).bind(a.id, user.id).first();
     if (prev && prev.corrected_at) return err(409, "already_corrected");
     const b = await body(req);
     const r = await env.DB.prepare(
       `INSERT INTO submissions (assignment_id, user_id, text, submitted_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(assignment_id, user_id) DO UPDATE SET text = excluded.text, submitted_at = excluded.submitted_at RETURNING id`
     ).bind(a.id, user.id, str(b.text, 20000), now()).first();
+    if (!prev) ctx.waitUntil(notifyTeacher(env, `Nueva entrega: ${a.title}`, [`${user.name}${user.learner ? ` (${user.learner})` : ""} ha entregado «${a.title}».`], url.origin));
     return json({ ok: true, id: r.id });
   }
 
@@ -342,12 +573,25 @@ async function api(req, env, url) {
 
   if (R[0] === "overview" && m === "GET") {
     const [users, groups, enr, counts] = await env.DB.batch([
-      env.DB.prepare(`SELECT id, email, name, lang, active, notes, pw IS NOT NULL AS activated, created_at FROM users WHERE role = 'student' ORDER BY name COLLATE NOCASE`),
+      env.DB.prepare(`SELECT id, email, name, learner, lang, active, notes, consent_at, stripe_customer, pw IS NOT NULL AS activated, created_at FROM users WHERE role = 'student' ORDER BY name COLLATE NOCASE`),
       env.DB.prepare(`SELECT * FROM groups_ ORDER BY active DESC, program, name`),
       env.DB.prepare(`SELECT * FROM enrollments ORDER BY id`),
       env.DB.prepare(`SELECT (SELECT COUNT(*) FROM submissions WHERE corrected_at IS NULL) AS pending`)
     ]);
-    return json({ students: users.results, groups: groups.results, enrollments: enr.results, pending: counts.results[0].pending });
+    return json({ students: users.results, groups: groups.results, enrollments: enr.results, pending: counts.results[0].pending,
+      settings: await getSettings(env), mailEnabled: mailEnabled(env), stripeEnabled: !!env.STRIPE_WEBHOOK_SECRET });
+  }
+
+  if (R[0] === "settings" && m === "PUT") {
+    const b = await body(req);
+    const booking = str(b.booking_url, 500), notify = str(b.notify_email, 200).toLowerCase();
+    if (booking && !validUrl(booking)) return err(400, "invalid_url");
+    if (notify && !validEmail(notify)) return err(400, "invalid");
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('booking_url', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(booking),
+      env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('notify_email', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(notify)
+    ]);
+    return json({ ok: true });
   }
 
   /* Alumnos */
@@ -357,9 +601,12 @@ async function api(req, env, url) {
     if (!validEmail(email) || !name) return err(400, "invalid");
     const exists = await env.DB.prepare(`SELECT id FROM users WHERE email = ?`).bind(email).first();
     if (exists) return err(409, "email_exists");
-    const u = await env.DB.prepare(`INSERT INTO users (email, name, lang, notes, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id`)
-      .bind(email, name, b.lang === "en" ? "en" : "es", str(b.notes, 2000), now()).first();
-    return json({ ok: true, id: u.id, invite: await newInvite(env, u.id) });
+    const lang = b.lang === "en" ? "en" : "es";
+    const u = await env.DB.prepare(`INSERT INTO users (email, name, learner, lang, notes, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *`)
+      .bind(email, name, str(b.learner, 120) || null, lang, str(b.notes, 2000), now()).first();
+    const tok = await newInvite(env, u.id);
+    const sent = b.send ? await sendMail(env, { to: email, name, ...MAIL.invite(lang, firstName(u), inviteUrl(url.origin, tok, lang)) }) : false;
+    return json({ ok: true, id: u.id, invite: tok, sent });
   }
   if (R[0] === "students" && R[1] && !R[2] && m === "PUT") {
     const b = await body(req);
@@ -368,16 +615,18 @@ async function api(req, env, url) {
     const clash = await env.DB.prepare(`SELECT id FROM users WHERE email = ? AND id != ?`).bind(email, id).first();
     if (clash) return err(409, "email_exists");
     const active = b.active === false ? 0 : 1;
-    const stmts = [env.DB.prepare(`UPDATE users SET email = ?, name = ?, lang = ?, notes = ?, active = ? WHERE id = ? AND role = 'student'`)
-      .bind(email, name, b.lang === "en" ? "en" : "es", str(b.notes, 2000), active, id)];
+    const stmts = [env.DB.prepare(`UPDATE users SET email = ?, name = ?, learner = ?, lang = ?, notes = ?, active = ? WHERE id = ? AND role = 'student'`)
+      .bind(email, name, str(b.learner, 120) || null, b.lang === "en" ? "en" : "es", str(b.notes, 2000), active, id)];
     if (!active) stmts.push(env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(id));
     await env.DB.batch(stmts);
     return json({ ok: true });
   }
   if (R[0] === "students" && R[1] && R[2] === "invite" && m === "POST") {
-    const u = await env.DB.prepare(`SELECT id FROM users WHERE id = ? AND role = 'student'`).bind(id).first();
+    const u = await env.DB.prepare(`SELECT * FROM users WHERE id = ? AND role = 'student'`).bind(id).first();
     if (!u) return err(404, "not_found");
-    return json({ ok: true, invite: await newInvite(env, id) });
+    const tok = await newInvite(env, id), b = await body(req);
+    const sent = b.send ? await sendMail(env, { to: u.email, name: u.name, ...(u.pw ? MAIL.reset : MAIL.invite)(u.lang, firstName(u), inviteUrl(url.origin, tok, u.lang)) }) : false;
+    return json({ ok: true, invite: tok, sent });
   }
   if (R[0] === "students" && R[1] && !R[2] && m === "DELETE") {
     const { results: subs } = await env.DB.prepare(`SELECT id FROM submissions WHERE user_id = ?`).bind(id).all();
@@ -411,14 +660,15 @@ async function api(req, env, url) {
       if (b.program === "private" && !privateN) return err(400, "invalid");
       const meet = str(b.private_meet, 500);
       if (meet && !validUrl(meet)) return err(400, "invalid_url");
-      const vals = [b.program, intOrNull(b.group_id), privateN, str(b.private_schedule, 500), meet];
+      const unit = intOrNull(b.current_unit);
+      const vals = [b.program, intOrNull(b.group_id), privateN, str(b.private_schedule, 500), meet, unit && unit > 0 && unit < 100 ? unit : null];
       if (m === "POST") {
         const u = await env.DB.prepare(`SELECT id FROM users WHERE id = ? AND role = 'student'`).bind(intOrNull(b.user_id)).first();
         if (!u) return err(400, "invalid");
-        await env.DB.prepare(`INSERT INTO enrollments (program, group_id, private_n, private_schedule, private_meet, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+        await env.DB.prepare(`INSERT INTO enrollments (program, group_id, private_n, private_schedule, private_meet, current_unit, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
           .bind(...vals, u.id, now()).run();
       } else {
-        await env.DB.prepare(`UPDATE enrollments SET program = ?, group_id = ?, private_n = ?, private_schedule = ?, private_meet = ? WHERE id = ?`)
+        await env.DB.prepare(`UPDATE enrollments SET program = ?, group_id = ?, private_n = ?, private_schedule = ?, private_meet = ?, current_unit = ? WHERE id = ?`)
           .bind(...vals, id).run();
       }
       return json({ ok: true });
@@ -495,7 +745,10 @@ async function api(req, env, url) {
       const b = await body(req), t = target(b), title = str(b.title, 200);
       if (!t || !title) return err(400, "invalid");
       const vals = [t.program, t.group_id, t.user_id, t.unit, title, str(b.instructions, 20000), str(b.due, 10) || null];
-      if (m === "POST") await env.DB.prepare(`INSERT INTO assignments (program, group_id, user_id, unit, title, instructions, due, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(...vals, now()).run();
+      if (m === "POST") {
+        await env.DB.prepare(`INSERT INTO assignments (program, group_id, user_id, unit, title, instructions, due, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(...vals, now()).run();
+        if (b.notify && mailEnabled(env)) ctx.waitUntil(notifyStudents(env, t, title, vals[6], url.origin));
+      }
       else await env.DB.prepare(`UPDATE assignments SET program = ?, group_id = ?, user_id = ?, unit = ?, title = ?, instructions = ?, due = ? WHERE id = ?`).bind(...vals, id).run();
       return json({ ok: true });
     }
@@ -521,8 +774,10 @@ async function api(req, env, url) {
     if (!sub) return err(404, "not_found");
     if (R[2] === "feedback" && m === "POST") {
       const b = await body(req);
+      const before = await env.DB.prepare(`SELECT s.corrected_at, a.title, u.email, u.name, u.lang FROM submissions s JOIN assignments a ON a.id = s.assignment_id JOIN users u ON u.id = s.user_id WHERE s.id = ?`).bind(id).first();
       await env.DB.prepare(`UPDATE submissions SET feedback = ?, corrected_at = ? WHERE id = ?`)
         .bind(str(b.feedback, 20000), b.reopen ? null : now(), id).run();
+      if (!b.reopen && !before.corrected_at) ctx.waitUntil(sendMail(env, { to: before.email, name: before.name, ...MAIL.corrected(before.lang, firstName(before), before.title, portalUrl(url.origin, before.lang)) }));
       return json({ ok: true });
     }
     if (R[2] === "feedback-file" && m === "PUT") {
@@ -537,11 +792,11 @@ async function api(req, env, url) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (url.pathname.startsWith("/api/")) {
       try {
-        return await api(req, env, url);
+        return await api(req, env, url, ctx);
       } catch (e) {
         console.error(e);
         return err(500, "server_error");
