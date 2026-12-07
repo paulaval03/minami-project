@@ -25,9 +25,8 @@ export const CONFIG = {
     newsletter: ""
   },
 
-  email: "[EMAIL]",
+  email: "hola@minami-project.com",
   whatsapp: "",            // p. ej. "34600000000" (vacío = no se muestra)
-  bookingUrl: "",          // enlace de Cal.com para la llamada de nivel (vacío = no se muestra)
 
   /* Stripe Payment Links: un enlace por combinación.
      Clave = "<curso>:<clases privadas>". Vacío = el pago aún no está conectado. */
@@ -75,7 +74,7 @@ export const PROGRAMS = [
     for: { es: "Entiendes bastante, pero te bloqueas al hablar, traduces mentalmente o te pierdes cuando hablan rápido.", en: "You understand a lot, but you freeze, translate in your head, or get lost when people speak fast." },
     learn: { es: ["Vocabulario para tu vida, no para el libro", "Los tiempos verbales que de verdad se usan", "Entender conversaciones cotidianas sin perderte", "Hablar sin traducir en la cabeza"],
              en: ["Vocabulary for your life, not the textbook", "The verb tenses people actually use", "Follow everyday conversations without getting lost", "Speak without translating in your head"] } },
-  { id: "es-b12", lang: "es", level: "B1.2", name: "[NOMBRE B1.2]", price: "es_course", soon: true,
+  { id: "es-b12", lang: "es", level: "B1.2", name: "Speaking with Confidence", price: "es_course", soon: true,
     tag: { es: "La continuación del B1.1", en: "The follow-on from B1.1" },
     for: { es: "Has terminado el B1.1 y quieres seguir ganando soltura antes de dar el salto al B2.", en: "You've finished B1.1 and want to keep building fluency before moving up to B2." },
     learn: { es: ["[CONTENIDOS B1.2 POR DEFINIR]"], en: ["[B1.2 CONTENT TBD]"] } },
@@ -127,7 +126,7 @@ export const STEPS = [
 ];
 
 export const FAQ = [
-  { q: { es: "¿Las clases son online?", en: "Are classes online?" }, a: { es: "Sí. Todas las clases son en directo por videollamada.", en: "Yes. All classes are live by video call." }, ph: "[PLATAFORMA]" },
+  { q: { es: "¿Las clases son online?", en: "Are classes online?" }, a: { es: "Sí. Todas las clases son en directo por Google Meet.", en: "Yes. All classes are live on Google Meet." } },
   { q: { es: "¿Qué diferencia hay entre un curso y las clases privadas?", en: "What's the difference between a course and private classes?" }, a: { es: "El curso tiene un temario fijo, se hace en grupo reducido y empieza en una fecha concreta. Las clases privadas son solo de español, para cualquier nivel, y el temario se adapta al 100 % a tus objetivos.", en: "A course has a fixed syllabus, runs in a small group and starts on a set date. Private classes are Spanish only, for any level, with a syllabus built entirely around your goals." } },
   { q: { es: "¿Cuántos alumnos hay por grupo?", en: "How many students per group?" }, a: { es: "Hasta 6 personas del mismo nivel.", en: "Up to 6 people at the same level." }, ph: "[MÍNIMO PARA ABRIR GRUPO]" },
   { q: { es: "¿Qué incluye la suscripción de un curso?", en: "What does a course subscription include?" }, a: { es: "En español: el curso (8 h al mes), una clase de conversación grupal semanal de tu nivel, dos tutorías individuales de 30 minutos al mes con corrección de tareas y chat con la profesora, por 60 €/mes. En japonés N5: el curso (4 h al mes), dos tutorías de 30 minutos al mes con corrección de tareas y chat, por 50 €/mes.", en: "Spanish: the course (8 h a month), one weekly group conversation class at your level, two one-to-one 30-minute tutorials a month with homework correction, and chat with your teacher, for €60/month. Japanese N5: the course (4 h a month), two 30-minute tutorials a month with homework correction, and chat, for €50/month." } },
@@ -138,15 +137,14 @@ export const FAQ = [
   { q: { es: "¿En qué idioma son las clases?", en: "What language are classes taught in?" }, a: { es: "Las de español, en español con apoyo en inglés cuando hace falta. Las de japonés, en español con cada vez más japonés.", en: "Spanish classes are in Spanish, with English support when needed. Japanese classes are in Spanish, with more and more Japanese." }, ph: "[CONFIRMAR]" },
   { q: { es: "¿Preparáis el DELE o el SIELE?", en: "Do you prepare for the DELE or SIELE?" }, a: { es: "Sí, en las clases privadas de español, si quieres certificarte.", en: "Yes, in private Spanish classes, if you want a certificate." }, ph: "[¿DELE, SIELE O AMBOS?]" },
   { q: { es: "¿Preparáis el JLPT?", en: "Do you prepare for the JLPT?" }, a: { es: "El curso de japonés toma como referencia el JLPT. Hoy está abierto N5; N4 llegará próximamente.", en: "The Japanese course follows the JLPT. N5 is open now; N4 is coming soon." }, ph: "[¿PREPARACIÓN ESPECÍFICA DE EXAMEN?]" },
-  { q: { es: "¿Hay clases privadas?", en: "Are there private classes?" }, a: { es: "Sí, de español y para todos los niveles: 4 clases al mes por 50 €/mes u 8 clases al mes por 95 €/mes. Puedes contratarlas solas o sumarlas a tu curso de español.", en: "Yes, for Spanish and at every level: 4 classes a month for €50/month or 8 classes a month for €95/month. Take them on their own or add them to your Spanish course." } },
+  { q: { es: "¿Hay clases privadas?", en: "Are there private classes?" }, a: { es: "Sí, de español y para todos los niveles, en clases de 50 minutos: 4 clases al mes por 50 €/mes u 8 clases al mes por 95 €/mes. Puedes contratarlas solas o sumarlas a tu curso de español.", en: "Yes, for Spanish and at every level, in 50-minute classes: 4 classes a month for €50/month or 8 classes a month for €95/month. Take them on their own or add them to your Spanish course." } },
   { q: { es: "¿Hay clases privadas de japonés?", en: "Are there private Japanese classes?" }, a: { es: "No. El japonés se estudia en el curso de grupo N5. Las clases privadas son solo de español.", en: "No. Japanese is taught in the N5 group course. Private classes are Spanish only." } },
   { q: { es: "¿Qué pasa si no puedo asistir a una clase?", en: "What if I miss a class?" }, a: null, ph: "[POLÍTICA DE AUSENCIAS Y RECUPERACIÓN]" },
   { q: { es: "¿Cuánto dura cada curso?", en: "How long does each course last?" }, a: { es: "16 semanas por nivel.", en: "16 weeks per level." } },
   { q: { es: "¿Cómo se realiza el pago?", en: "How do I pay?" }, a: { es: "Con una suscripción mensual con tarjeta. Si sumas clases privadas a tu curso de español, van en la misma suscripción: un solo cargo al mes, con los dos conceptos en la factura.", en: "Through a monthly card subscription. If you add private classes to your Spanish course, they go on the same subscription: one monthly charge, with both items on the invoice." }, ph: "[IMPUESTOS]" },
-  { q: { es: "¿Hay clase de prueba?", en: "Is there a trial class?" }, a: { es: "No hago clases de prueba individuales gratuitas. En su lugar puedes venir a la masterclass gratuita de 60 minutos, o pedir una llamada de nivel de 15 minutos si prefieres hablar en privado.", en: "I don't offer free one-to-one trial lessons. Instead you can join the free 60-minute masterclass, or ask for a 15-minute level call if you'd rather talk privately." } },
+  { q: { es: "¿Hay clase de prueba?", en: "Is there a trial class?" }, a: { es: "No hago clases de prueba individuales gratuitas. En su lugar puedes venir a la masterclass gratuita de 60 minutos.", en: "I don't offer free one-to-one trial lessons. Instead you can join the free 60-minute masterclass." } },
   { q: { es: "¿Qué es la masterclass gratuita?", en: "What is the free masterclass?" }, a: { es: "Una clase real de 60 minutos, en directo y en grupo, con plazas limitadas y un tema útil por sí mismo. Al final explico cómo continúa el aprendizaje en el curso de tu nivel.", en: "A real 60-minute class, live and in a group, with limited places and a topic that's useful in itself. At the end I explain how learning continues in the course for your level." } },
   { q: { es: "¿Y si no puedo asistir a la masterclass?", en: "What if I can't attend the masterclass?" }, a: { es: "Apúntate igual: te aviso de la siguiente convocatoria.", en: "Sign up anyway: I'll let you know about the next session." }, ph: "[¿SE GRABA Y SE ENVÍA?]" },
-  { q: { es: "¿Qué es la llamada de nivel?", en: "What is the level call?" }, a: { es: "Quince minutos gratuitos, sin compromiso, para confirmar tu nivel y decidir en qué grupo encajas. No es una clase.", en: "Fifteen free minutes, no obligation, to confirm your level and decide which group fits you. It isn't a class." } },
   { q: { es: "¿Puedo cambiar de grupo?", en: "Can I change groups?" }, a: null, ph: "[POLÍTICA DE CAMBIOS]" },
   { q: { es: "¿Hay grupos para adolescentes?", en: "Are there groups for teenagers?" }, a: { es: "En japonés, los grupos se separan por edad: 8–12, 13–15, 16–18 y adultos.", en: "In Japanese, groups are split by age: 8–12, 13–15, 16–18 and adults." } },
   { q: { es: "¿Qué es el precio fundador?", en: "What is the founding price?" }, a: { es: "Un descuento temporal para las primeras plazas del proyecto.", en: "A temporary discount for the project's first places." }, ph: "[DESCUENTO Y DURACIÓN]" }

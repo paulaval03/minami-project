@@ -70,7 +70,7 @@ function privateCards(lang) {
       <dl>
         <dt>${es ? "Niveles" : "Levels"}</dt><dd>${es ? "Todos" : "All"}</dd>
         <dt>${es ? "Temario" : "Syllabus"}</dt><dd>${es ? "100 % personalizado" : "Fully personalised"}</dd>
-        <dt>${es ? "Duración" : "Length"}</dt><dd><span class="ph">[DURACIÓN DE CADA CLASE]</span></dd>
+        <dt>${es ? "Duración" : "Length"}</dt><dd>50 min</dd>
         <dt>${es ? "Modalidad" : "Mode"}</dt><dd>${es ? "Online, en directo" : "Online, live"}</dd>
         <dt>${es ? "Precio" : "Price"}</dt><dd class="price">${esc(priceText(pk.price, lang))}</dd>
       </dl>
@@ -117,6 +117,9 @@ function masterclassCards(lang) {
   }).join("");
 }
 
+import { existsSync } from "node:fs";
+const PHOTO = "/img/paula.jpg"; // sube la foto a public/img/paula.jpg
+
 export function renderPage(html, lang) {
   const root = parse(html, { comment: false });
   const other = lang === "es" ? "en" : "es";
@@ -134,6 +137,12 @@ export function renderPage(html, lang) {
   if (ms) ms.set_content(MASTERCLASS.map((m) => `<option value="${m.id}">${esc(m.scope)} · ${esc(t(m.title, lang))} — ${esc(mcDate(m, lang).label)}</option>`).join(""));
   const mcs = root.querySelector("#mcSubmit");
   if (mcs) mcs.set_content(mcDate(MASTERCLASS[0], lang).waiting ? (lang === "es" ? "Apúntame a la lista de espera" : "Add me to the waiting list") : (lang === "es" ? "Guarda mi plaza" : "Save my place"));
+
+  // Foto de la fundadora: se usa si existe public/img/paula.jpg
+  if (existsSync("public" + PHOTO)) {
+    root.querySelectorAll("[data-photo]").forEach((el) => { el.classList.add("has-img"); el.set_content(`<img src="${PHOTO}" alt="Paula Valiente" loading="lazy" width="800" height="1000">`); });
+  }
+  root.querySelectorAll("[data-photo]").forEach((el) => el.removeAttribute("data-photo"));
 
   // 3. Precios y precio fundador
   root.querySelectorAll("[data-p]").forEach((el) => el.set_content(esc(priceText(el.getAttribute("data-p"), lang))));
@@ -160,7 +169,6 @@ export function renderPage(html, lang) {
     if (scroll) { a.setAttribute("href", "#" + scroll); a.removeAttribute("data-scroll"); return; }
     if (contact) {
       let q = {}; try { q = JSON.parse(contact); } catch {}
-      if (q.format === "call") { q.intent = "call"; delete q.format; }
       a.setAttribute("href", contactUrl(lang, q)); a.removeAttribute("data-contact"); return;
     }
     const href = a.getAttribute("href");

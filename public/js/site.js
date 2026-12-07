@@ -133,7 +133,7 @@
   if (form) {
     var q = new URLSearchParams(location.search);
     if (q.get("lang")) { var rl = form.querySelector('input[name="lang"][value="' + q.get("lang") + '"]'); if (rl) rl.checked = true; }
-    $("#f-intent").value = ["book", "waitlist", "call", "question"].indexOf(q.get("intent")) > -1 ? q.get("intent") : (q.get("program") ? "book" : "question");
+    $("#f-intent").value = ["book", "waitlist", "question"].indexOf(q.get("intent")) > -1 ? q.get("intent") : (q.get("program") ? "book" : "question");
     fillProgramSelect();
     var qp = q.get("program");
     if (qp && (qp === "private" || isActive(qp))) $("#f-program").value = qp;
@@ -225,9 +225,8 @@
         '<h2 id="finderTitle" style="font-size:1.6rem;margin:.4rem 0">' + esc(name) + "</h2><p>" + esc(desc) + "</p>" +
         (soon ? "<p>" + (ES ? "Este curso aún no está abierto. Te aviso en cuanto abra." : "This course isn't open yet. I'll let you know as soon as it opens.") + "</p>"
               : '<p class="price" style="font-family:var(--serif);font-weight:600">' + esc(price) + "</p>") +
-        '<p class="small muted">' + (ES ? "Es una orientación. Confirmamos tu nivel en la masterclass o en una llamada de 15 minutos." : "This is a guide. We confirm your level in the masterclass or on a 15-minute call.") + "</p>" +
-        '<div class="btn-row"><a class="btn btn-ink" href="' + esc(contactUrl(q)) + '">' + esc(cta) + "</a>" +
-        '<a class="btn" href="' + esc(contactUrl({ lang: F.lang, intent: "call", who: F.who })) + '">' + (ES ? "Pide una llamada de nivel (15 min)" : "Ask for a level call (15 min)") + "</a></div>" +
+        '<p class="small muted">' + (ES ? "Es una orientación. Confirmamos tu nivel en la masterclass o antes de empezar." : "This is a guide. We confirm your level in the masterclass or before you start.") + "</p>" +
+        '<div class="btn-row"><a class="btn btn-ink" href="' + esc(contactUrl(q)) + '">' + esc(cta) + "</a>" + "</div>" +
         '<button type="button" class="back" data-restart>' + (ES ? "Empezar de nuevo" : "Start again") + "</button></div>";
     }
     var body = $("#finderBody"); body.innerHTML = h;
