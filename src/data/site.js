@@ -31,7 +31,7 @@ export const CONFIG = {
   /* Enlace de inicio de sesión del portal de cliente de Stripe
      (Stripe → Configuración → Portal de cliente → «Enlace de inicio de sesión»).
      Vacío = el área de alumnos no muestra el botón de suscripción y facturas. */
-  stripePortal: "",
+  stripePortal: "https://billing.stripe.com/p/login/dRmfZj78g2CFfZT63sd7q00",
 
   /* Stripe Payment Links: un enlace por combinación.
      Clave = "<curso>:<clases privadas>". Vacío = el pago aún no está conectado. */

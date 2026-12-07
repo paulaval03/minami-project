@@ -520,3 +520,11 @@ details.p-box[open] .p-sum{margin-bottom:1rem}
   .p-tabs button:nth-child(odd){border-right:1px solid var(--line)}
   .p-tabs button:nth-child(n+3){border-bottom:0}
 }
+/* Acceso al área de alumnos en la cabecera */
+.hdr-portal{display:inline-flex;align-items:center;gap:.4rem;min-height:36px;padding:.35rem .7rem;border:1px solid var(--line);border-radius:2px;color:var(--ink);text-decoration:none;font:500 .88rem var(--sans);white-space:nowrap}
+.hdr-portal:hover{border-color:var(--ink);color:var(--ink)}
+@media (max-width:420px){.hdr-portal span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.hdr-portal{padding:.35rem .55rem}}
+@media (min-width:1421px) and (max-width:1600px){.hdr-portal span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.hdr-portal{padding:.35rem .55rem}}
+.hdr-portal,.hdr-portal svg{flex-shrink:0}
+.nav .nav-portal{display:none}
+@media (max-width:1420px){.nav .nav-portal{display:block;color:var(--accent)}}

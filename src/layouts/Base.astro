@@ -91,12 +91,17 @@ const clientData = {
     </a>
     <nav class="nav" id="nav" aria-label={es ? "Principal" : "Main"}>
       {NAV.map(([k, les, len]) => <a href={pageUrl(k, lang)} aria-current={k === pageKey ? "page" : undefined}>{es ? les : len}</a>)}
+      <a class="nav-portal" href={"/portal/?lang=" + lang} rel="nofollow">{es ? "Área de alumnos" : "Student area"}</a>
     </nav>
     <div class="hdr-tools">
       <div class="langs" role="group" aria-label="Idioma / Language">
         {es ? <span class="on" aria-current="true">ES</span> : <a href={switchUrl} hreflang="es" lang="es">ES</a>}
         {es ? <a href={switchUrl} hreflang="en" lang="en">EN</a> : <span class="on" aria-current="true">EN</span>}
       </div>
+      <a class="hdr-portal" href={"/portal/?lang=" + lang} rel="nofollow" title={es ? "Área de alumnos" : "Student area"}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>
+        <span>{es ? "Alumnos" : "Students"}</span>
+      </a>
       <a class="btn btn-ink hdr-cta" href={ctaHref}>{cta.t[lang]}</a>
       <button type="button" class="burger" id="burger" aria-expanded="false" aria-controls="nav" aria-label={es ? "Menú" : "Menu"}><span></span><span></span><span></span></button>
     </div>
