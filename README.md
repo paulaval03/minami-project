@@ -72,3 +72,9 @@ Cada cambio que subas a GitHub se publica solo.
 - Cada grupo tiene un horario fijo (días y horas en hora de España), fecha de inicio y, opcionalmente, de fin. Las privadas de cada alumno tienen su propio horario fijo.
 - Pestaña «Calendario» del panel: ver las próximas 6 semanas, cancelar o mover una clase suelta (con aviso por email opcional) y suscribirse al calendario de la profesora.
 - Cada alumno tiene su enlace de suscripción (`/api/cal/<token>.ics`) en su área. El calendario incluye desde 30 días atrás hasta 6 meses adelante.
+
+### Google Calendar (opcional)
+
+- Secrets `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` (cliente OAuth de tipo «Aplicación web», público «Interno», URI de redirección `https://minami-project.com/api/google/callback`, API de Google Calendar activada).
+- En el panel: Ajustes → «Conectar con Google Calendar». Cada horario fijo es un evento recurrente en el calendario principal de la cuenta conectada, con los alumnos como invitados (sin ver a los demás). Las clases sueltas canceladas o movidas se aplican como excepciones. Si un grupo no tiene enlace de Meet, Google crea uno y se guarda.
+- Código: `worker/google.js`.

@@ -277,8 +277,10 @@
     };
     return `
       <section class="p-sec"><h2 class="p-h2">Tu calendario</h2>
-        <p class="muted small">Suscríbete una vez y verás todas las clases (grupos y privadas) en tu calendario. Los cambios que hagas aquí se actualizan solos, aunque Google puede tardar unas horas en reflejarlos.</p>
-        ${calLinks(r.calendar)}
+        ${S.google?.connected
+          ? `<p class="muted small">Las clases están en tu Google Calendar${S.google.account ? ` (${esc(S.google.account)})` : ""} y los alumnos las reciben como invitaciones. Lo que canceles o muevas aquí se cambia allí al momento y Google avisa a los alumnos.</p>`
+          : `<p class="muted small">Suscríbete una vez y verás todas las clases (grupos y privadas) en tu calendario. Los cambios que hagas aquí se actualizan solos, aunque Google puede tardar unas horas en reflejarlos. Para que sea al momento, conecta Google Calendar en Ajustes.</p>
+        ${calLinks(r.calendar)}`}
       </section>
       <section class="p-sec">
         <div class="p-calnav">
@@ -286,7 +288,7 @@
           <span class="muted small">Del ${esc(dayLabel(r.from))} al ${esc(dayLabel(r.to))}</span>
           <button type="button" class="btn p-small" data-cal-from="${shift(42)}">Siguientes →</button>
         </div>
-        ${S.mailEnabled ? `<label class="check" style="margin-top:1rem"><input type="checkbox" id="calNotify" checked> Avisar por email a los alumnos cuando cancele o mueva una clase</label>` : ""}
+        ${S.mailEnabled && !S.google?.connected ? `<label class="check" style="margin-top:1rem"><input type="checkbox" id="calNotify" checked> Avisar por email a los alumnos cuando cancele o mueva una clase</label>` : ""}
         ${r.sessions.length ? [...byDay.entries()].map(([d, list]) => `<h3 class="p-h3 p-day">${esc(dayLabel(d))}</h3><ul class="p-sesslist">${list.map(row).join("")}</ul>`).join("")
           : `<p class="muted">No hay clases en estas fechas. Pon el horario fijo en cada grupo (pestaña Grupos) y en las privadas de cada alumno.</p>`}
       </section>`;
@@ -311,7 +313,27 @@
         <table class="p-table"><tbody>
           <tr><td><strong>Emails (Brevo)</strong><br><span class="muted small">Enlaces de acceso, avisos de tareas y correcciones, recuperar contraseña</span></td><td>${on(S.mailEnabled)}</td></tr>
           <tr><td><strong>Pagos (Stripe)</strong><br><span class="muted small">Alta automática al pagar y baja al terminar la suscripción</span></td><td>${on(S.stripeEnabled)}</td></tr>
+          <tr><td><strong>Google Calendar</strong><br><span class="muted small">Las clases aparecen en tu calendario y los alumnos reciben invitaciones con Meet</span></td><td>${on(S.google?.connected)}</td></tr>
         </tbody></table>
+      </section>
+      ${googleBox()}`;
+  }
+  function googleBox() {
+    const g = S.google || {};
+    if (!g.configured) return `<section class="p-sec"><h2 class="p-h2">Google Calendar</h2><p class="muted">Falta configurar en Cloudflare los Secrets <code>GOOGLE_CLIENT_ID</code> y <code>GOOGLE_CLIENT_SECRET</code>.</p></section>`;
+    return `
+      <section class="p-sec"><h2 class="p-h2">Google Calendar</h2>
+        ${g.connected ? `
+          <p>Conectado${g.account ? ` con <strong>${esc(g.account)}</strong>` : ""}.${g.lastSync ? ` Última sincronización: ${esc(new Date(g.lastSync).toLocaleString("es-ES"))}.` : ""}</p>
+          <p class="small muted">Cada grupo y las privadas de cada alumno son una serie de eventos en tu calendario. Los alumnos van como invitados (no ven a los demás) y Google les avisa de cada cambio. Si no pones enlace de Meet, se crea uno solo.</p>
+          ${g.error ? `<p class="err-msg small">Último error: ${esc(g.error)}</p>` : ""}
+          <p class="p-msg" id="gMsg" role="status"></p>
+          <div class="btn-row p-row">
+            <button type="button" class="btn btn-ink p-small" data-gsync>Sincronizar todo ahora</button>
+            <button type="button" class="btn p-small p-danger" data-gdisconnect>Desconectar</button>
+          </div>`
+        : `<p>Conecta tu cuenta de Google Workspace para que las clases se creen en tu Google Calendar y los alumnos reciban las invitaciones.</p>
+          <div class="btn-row p-row"><button type="button" class="btn btn-ink" data-gconnect>Conectar con Google Calendar</button></div>`}
       </section>`;
   }
 
@@ -480,6 +502,23 @@
     const d = b.dataset;
     try {
       if (d.tab) { openStudent = null; openTask = null; editGroup = null; editTask = null; lastInvite = null; calFrom = null; moving = null; await refresh(); return show(d.tab); }
+      if ("gconnect" in d) { const r = await api("/api/admin/google/connect", { method: "POST" }); location.href = r.url; return; }
+      if ("gdisconnect" in d) {
+        if (!confirm("¿Desconectar Google Calendar? Las clases que ya están en tu calendario se quedan, pero dejarán de actualizarse.")) return;
+        await api("/api/admin/google/disconnect", { method: "POST" }); await refresh(); return show("ajustes");
+      }
+      if ("gsync" in d) {
+        const m = document.getElementById("gMsg"); b.disabled = true;
+        const { sources } = await api("/api/admin/google/sources");
+        let i = 0, fails = 0;
+        for (const x of sources) {
+          i++; msg(m, `Sincronizando ${i} de ${sources.length}…`, true);
+          try { await api("/api/admin/google/sync", { method: "POST", json: x }); } catch { fails++; }
+        }
+        await refresh(); show("ajustes");
+        setTimeout(() => msg(document.getElementById("gMsg"), fails ? `Terminado con ${fails} error(es). Mira el último error arriba.` : `Listo: ${sources.length} horarios sincronizados.`, !fails), 50);
+        return;
+      }
       if ("addSlot" in d) { const box = b.closest(".p-slots"); box.querySelector(".p-slot-list").insertAdjacentHTML("beforeend", slotRow(null, Number(box.dataset.def))); return; }
       if ("delSlot" in d) { b.closest(".p-slot").remove(); return; }
       if (d.calFrom) { calFrom = d.calFrom; moving = null; return show("calendario"); }
@@ -600,6 +639,14 @@
     if (me && me.role === "admin") {
       renderTools(true);
       await refresh();
+      const gq = new URLSearchParams(location.search).get("google");
+      if (gq) {
+        history.replaceState(null, "", "/portal/admin/");
+        await show("ajustes");
+        const texts = { ok: "Google Calendar conectado. Se están creando las clases en tu calendario.", denied: "No se ha dado permiso en Google.", state: "El enlace de conexión caducó. Vuelve a pulsar «Conectar».", token: "Google no ha devuelto el permiso. Vuelve a intentarlo." };
+        alert(texts[gq] || texts.token);
+        return;
+      }
       return show(tab);
     }
     if (me) { location.href = "/portal/"; return; }

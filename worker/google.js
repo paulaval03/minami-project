@@ -1,0 +1,258 @@
+/* Sincronización con el Google Calendar de la profesora (Google Workspace).
+   Cada horario fijo (grupo o privadas de un alumno) es un evento recurrente en su calendario,
+   con los alumnos como invitados. Las clases sueltas canceladas o movidas son excepciones. */
+
+import { TZ, parseSlots, madridToUtc, todayMadrid } from "./calendar.js";
+
+const SCOPE = "https://www.googleapis.com/auth/calendar.events";
+const API = (env) => (env.GOOGLE_API_BASE || "https://www.googleapis.com") + "/calendar/v3/calendars/primary/events";
+const TOKEN_URL = (env) => env.GOOGLE_TOKEN_URL || "https://oauth2.googleapis.com/token";
+const AUTH_URL = (env) => env.GOOGLE_AUTH_URL || "https://accounts.google.com/o/oauth2/v2/auth";
+const BYDAY = ["", "MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+const enc = new TextEncoder();
+
+export const googleConfigured = (env) => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+
+export const GOOGLE_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS gcal_events (src TEXT NOT NULL, ref_id INTEGER NOT NULL, slot TEXT NOT NULL, event_id TEXT NOT NULL,
+     spec TEXT, PRIMARY KEY (src, ref_id, slot))`
+];
+
+/* ---------- Ajustes guardados ---------- */
+async function getS(env, key) { return (await env.DB.prepare(`SELECT value FROM settings WHERE key = ?`).bind(key).first())?.value ?? null; }
+async function setS(env, key, value) {
+  if (value === null) return env.DB.prepare(`DELETE FROM settings WHERE key = ?`).bind(key).run();
+  return env.DB.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(key, value).run();
+}
+
+/* ---------- Token cifrado (AES-GCM con una clave derivada del secreto de cliente) ---------- */
+async function aesKey(env) {
+  const raw = await crypto.subtle.digest("SHA-256", enc.encode("minami-gcal:" + env.GOOGLE_CLIENT_SECRET));
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+const b64 = (u8) => btoa(String.fromCharCode(...u8));
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+async function encrypt(env, text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await aesKey(env), enc.encode(text)));
+  return b64(iv) + "." + b64(ct);
+}
+async function decrypt(env, s) {
+  const [iv, ct] = s.split(".");
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(iv) }, await aesKey(env), unb64(ct)));
+}
+
+/* ---------- OAuth ---------- */
+export async function googleStatus(env) {
+  return {
+    configured: googleConfigured(env),
+    connected: !!(await getS(env, "google_token")),
+    account: (await getS(env, "google_account")) || "",
+    error: (await getS(env, "google_error")) || "",
+    lastSync: Number(await getS(env, "google_last_sync")) || 0
+  };
+}
+export async function googleConnectUrl(env, origin) {
+  const state = b64(crypto.getRandomValues(new Uint8Array(18))).replace(/[+/=]/g, "x");
+  await setS(env, "google_state", `${state}|${Date.now() + 15 * 60e3}`);
+  const p = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${origin}/api/google/callback`, response_type: "code",
+    scope: "openid email " + SCOPE, access_type: "offline", prompt: "consent", include_granted_scopes: "true", state
+  });
+  return `${AUTH_URL(env)}?${p}`;
+}
+export async function googleCallback(env, origin, params) {
+  const saved = (await getS(env, "google_state")) || "";
+  const [st, exp] = saved.split("|");
+  await setS(env, "google_state", null);
+  if (!st || st !== params.get("state") || Date.now() > Number(exp)) return "state";
+  if (params.get("error") || !params.get("code")) return "denied";
+  const r = await fetch(TOKEN_URL(env), {
+    method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ code: params.get("code"), client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET,
+      redirect_uri: `${origin}/api/google/callback`, grant_type: "authorization_code" })
+  });
+  const tok = await r.json().catch(() => ({}));
+  if (!r.ok || !tok.refresh_token) return "token";
+  await setS(env, "google_token", await encrypt(env, tok.refresh_token));
+  // Email de la cuenta conectada (viene en el id_token)
+  try {
+    const payload = JSON.parse(atob(tok.id_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    await setS(env, "google_account", payload.email || "");
+  } catch { await setS(env, "google_account", ""); }
+  await setS(env, "google_error", null);
+  cachedAccess = null;
+  return "ok";
+}
+export async function googleDisconnect(env) {
+  const t = await getS(env, "google_token");
+  if (t) {
+    try { await fetch("https://oauth2.googleapis.com/revoke?token=" + encodeURIComponent(await decrypt(env, t)), { method: "POST" }); } catch {}
+  }
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM settings WHERE key IN ('google_token', 'google_account', 'google_error', 'google_last_sync')`),
+    env.DB.prepare(`DELETE FROM gcal_events`)
+  ]);
+  cachedAccess = null;
+}
+
+let cachedAccess = null; // { token, exp }
+async function accessToken(env) {
+  if (cachedAccess && cachedAccess.exp > Date.now() + 60e3) return cachedAccess.token;
+  const stored = await getS(env, "google_token");
+  if (!stored) throw new Error("not_connected");
+  const r = await fetch(TOKEN_URL(env), {
+    method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ refresh_token: await decrypt(env, stored), client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, grant_type: "refresh_token" })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) {
+    if (j.error === "invalid_grant") await setS(env, "google_token", null); // revocado: hay que volver a conectar
+    throw new Error("token_" + (j.error || r.status));
+  }
+  cachedAccess = { token: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
+  return cachedAccess.token;
+}
+async function gfetch(env, path, init = {}) {
+  const r = await fetch(API(env) + path, {
+    ...init, headers: { authorization: "Bearer " + (await accessToken(env)), "content-type": "application/json", ...(init.headers || {}) }
+  });
+  if (r.status === 404 || r.status === 410) return { gone: true };
+  const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`google_${r.status}: ${j.error?.message || ""}`.slice(0, 300));
+  return j;
+}
+
+/* ---------- Qué debe haber en el calendario para cada fuente ---------- */
+const addMinutes = (t, m) => { const x = Number(t.slice(0, 2)) * 60 + Number(t.slice(3)) + m; return `${String(Math.floor(x / 60) % 24).padStart(2, "0")}:${String(x % 60).padStart(2, "0")}`; };
+const addDays = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+const isoWeekday = (iso) => { const w = new Date(iso + "T00:00:00Z").getUTCDay(); return w === 0 ? 7 : w; };
+const compactUtc = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+function firstDate(from, d) { let x = from; for (let i = 0; i < 7; i++, x = addDays(x, 1)) if (isoWeekday(x) === d) return x; return from; }
+function randomId() { // IDs de evento de Google: base32hex (0-9, a-v)
+  const a = "0123456789abcdefghijklmnopqrstuv";
+  return "mp" + [...crypto.getRandomValues(new Uint8Array(24))].map((b) => a[b % 32]).join("");
+}
+
+async function describeSource(env, src, ref, origin, titleFor) {
+  if (src === "g") {
+    const g = await env.DB.prepare(`SELECT * FROM groups_ WHERE id = ?`).bind(ref).first();
+    if (!g || !g.active) return null;
+    const { results } = await env.DB.prepare(`SELECT DISTINCT u.email FROM users u JOIN enrollments e ON e.user_id = u.id WHERE e.group_id = ? AND u.active = 1 ORDER BY u.email`).bind(ref).all();
+    return { slots: parseSlots(g.slots), start: g.start_date || null, end: g.end_date || null, meet: g.meet_url || "",
+      title: titleFor({ kind: "group", group: g, program: g.program }), attendees: results.map((r) => r.email), row: g };
+  }
+  const e = await env.DB.prepare(`SELECT e.*, u.email, u.name AS u_name, u.learner, u.active AS u_active FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.id = ?`).bind(ref).first();
+  if (!e || !e.private_n || !e.u_active) return null;
+  return { slots: parseSlots(e.private_slots), start: e.private_start || new Date(e.created_at).toISOString().slice(0, 10), end: null, meet: e.private_meet || "",
+    title: titleFor({ kind: "private", who: e.learner || e.u_name, program: e.program }), attendees: [e.email], row: e };
+}
+
+/* Sincroniza una fuente (g = grupo, e = privadas de una matrícula). Devuelve el número de llamadas hechas. */
+export async function syncSource(env, src, ref, origin, titleFor) {
+  if (!(await getS(env, "google_token"))) return 0;
+  const want = await describeSource(env, src, ref, origin, titleFor);
+  const { results: have } = await env.DB.prepare(`SELECT * FROM gcal_events WHERE src = ? AND ref_id = ?`).bind(src, ref).all();
+  const today = todayMadrid();
+  const from = want ? (want.start && want.start > today ? want.start : today) : today;
+  const description = (meet) => [meet ? `Google Meet: ${meet}` : "", `Área de alumnos / Student area: ${origin}/portal/`].filter(Boolean).join("\n");
+  const structure = (s) => JSON.stringify({ d: s.d, t: s.t, m: s.m, end: want?.end || null, start: want?.start || null });
+  const wantSlots = new Map((want ? want.slots : []).map((s) => [`${s.d}-${s.t}`, s]));
+  let calls = 0;
+
+  // 1) Quitar series que ya no existen o cuyo horario ha cambiado
+  for (const h of have) {
+    const s = wantSlots.get(h.slot);
+    const spec = h.spec ? JSON.parse(h.spec) : {};
+    if (!s || spec.structure !== structure(s)) {
+      await gfetch(env, `/${h.event_id}?sendUpdates=all`, { method: "DELETE" }); calls++;
+      await env.DB.prepare(`DELETE FROM gcal_events WHERE src = ? AND ref_id = ? AND slot = ?`).bind(src, ref, h.slot).run();
+    }
+  }
+  if (!want) return calls;
+  const kept = new Map(have.filter((h) => { const s = wantSlots.get(h.slot); return s && JSON.parse(h.spec || "{}").structure === structure(s); }).map((h) => [h.slot, h]));
+
+  // 2) Crear o actualizar cada serie
+  let meet = want.meet;
+  for (const [key, s] of wantSlots) {
+    const body = {
+      summary: want.title, description: description(meet), location: meet || undefined,
+      attendees: want.attendees.map((email) => ({ email })),
+      guestsCanSeeOtherGuests: false, guestsCanInviteOthers: false, guestsCanModify: false
+    };
+    const h = kept.get(key);
+    const light = JSON.stringify({ title: want.title, meet, attendees: want.attendees });
+    if (h) {
+      if (JSON.parse(h.spec || "{}").light !== light) {
+        await gfetch(env, `/${h.event_id}?sendUpdates=all`, { method: "PATCH", body: JSON.stringify(body) }); calls++;
+        await env.DB.prepare(`UPDATE gcal_events SET spec = ? WHERE src = ? AND ref_id = ? AND slot = ?`).bind(JSON.stringify({ structure: structure(s), light }), src, ref, key).run();
+      }
+      continue;
+    }
+    const day = firstDate(from, s.d);
+    if (want.end && day > want.end) continue;
+    const id = randomId();
+    const ev = {
+      id, ...body,
+      start: { dateTime: `${day}T${s.t}:00`, timeZone: TZ }, end: { dateTime: `${day}T${addMinutes(s.t, s.m)}:00`, timeZone: TZ },
+      recurrence: [`RRULE:FREQ=WEEKLY;BYDAY=${BYDAY[s.d]}${want.end ? `;UNTIL=${compactUtc(madridToUtc(want.end + "T23:59"))}` : ""}`],
+      reminders: { useDefault: true }
+    };
+    if (!meet) ev.conferenceData = { createRequest: { requestId: id, conferenceSolutionKey: { type: "hangoutsMeet" } } };
+    const created = await gfetch(env, `?sendUpdates=all&conferenceDataVersion=1`, { method: "POST", body: JSON.stringify(ev) }); calls++;
+    // Si Google ha creado el Meet, se guarda como enlace fijo de la clase
+    if (!meet && created.hangoutLink) {
+      meet = created.hangoutLink;
+      if (src === "g") await env.DB.prepare(`UPDATE groups_ SET meet_url = ? WHERE id = ? AND (meet_url IS NULL OR meet_url = '')`).bind(meet, ref).run();
+      else await env.DB.prepare(`UPDATE enrollments SET private_meet = ? WHERE id = ? AND (private_meet IS NULL OR private_meet = '')`).bind(meet, ref).run();
+    }
+    await env.DB.prepare(`INSERT INTO gcal_events (src, ref_id, slot, event_id, spec) VALUES (?, ?, ?, ?, ?)`)
+      .bind(src, ref, key, id, JSON.stringify({ structure: structure(s), light: JSON.stringify({ title: want.title, meet, attendees: want.attendees }) })).run();
+    // Volver a aplicar las clases sueltas canceladas o movidas de esta serie
+    const { results: ch } = await env.DB.prepare(`SELECT * FROM session_changes WHERE src = ? AND ref_id = ? AND orig >= ?`).bind(src, ref, day).all();
+    for (const c of ch) {
+      if (isoWeekday(c.orig.slice(0, 10)) !== s.d || c.orig.slice(11) !== s.t) continue;
+      calls += await applyChange(env, id, s, c.orig, c.status, c.new_start);
+    }
+  }
+  await setS(env, "google_last_sync", String(Date.now()));
+  return calls;
+}
+
+async function applyChange(env, eventId, slot, orig, status, newStart) {
+  const q = new URLSearchParams({ originalStart: new Date(madridToUtc(orig)).toISOString().replace(/\.\d{3}Z$/, "Z"), showDeleted: "true" });
+  const inst = await gfetch(env, `/${eventId}/instances?${q}`);
+  const it = inst.items?.[0];
+  if (!it) return 1;
+  let patch;
+  if (status === "cancelled") patch = { status: "cancelled" };
+  else if (status === "moved") patch = { status: "confirmed", start: { dateTime: `${newStart}:00`, timeZone: TZ }, end: { dateTime: `${newStart.slice(0, 10)}T${addMinutes(newStart.slice(11), slot.m)}:00`, timeZone: TZ } };
+  else patch = { status: "confirmed", start: { dateTime: `${orig}:00`, timeZone: TZ }, end: { dateTime: `${orig.slice(0, 10)}T${addMinutes(orig.slice(11), slot.m)}:00`, timeZone: TZ } };
+  await gfetch(env, `/${it.id}?sendUpdates=all`, { method: "PATCH", body: JSON.stringify(patch) });
+  return 2;
+}
+
+/* Cambio de una clase suelta: busca la serie de ese día y hora y aplica la excepción */
+export async function syncSessionChange(env, src, ref, orig, status, newStart) {
+  if (!(await getS(env, "google_token"))) return;
+  const wd = isoWeekday(orig.slice(0, 10)), t = orig.slice(11);
+  const row = await env.DB.prepare(`SELECT * FROM gcal_events WHERE src = ? AND ref_id = ? AND slot = ?`).bind(src, ref, `${wd}-${t}`).first();
+  if (!row) return;
+  const slot = { d: wd, t, m: 60 };
+  const srcRow = src === "g" ? await env.DB.prepare(`SELECT slots FROM groups_ WHERE id = ?`).bind(ref).first() : await env.DB.prepare(`SELECT private_slots AS slots FROM enrollments WHERE id = ?`).bind(ref).first();
+  const s = parseSlots(srcRow?.slots).find((x) => x.d === wd && x.t === t);
+  if (s) slot.m = s.m;
+  await applyChange(env, row.event_id, slot, orig, status, newStart);
+}
+
+/* Lista de fuentes con horario, para «Sincronizar todo» */
+export async function allSources(env) {
+  const [g, e, have] = await env.DB.batch([
+    env.DB.prepare(`SELECT id FROM groups_`),
+    env.DB.prepare(`SELECT id FROM enrollments WHERE private_n > 0`),
+    env.DB.prepare(`SELECT DISTINCT src, ref_id FROM gcal_events`)
+  ]);
+  const set = new Set([...g.results.map((r) => "g" + r.id), ...e.results.map((r) => "e" + r.id), ...have.results.map((r) => r.src + r.ref_id)]);
+  return [...set].map((k) => ({ src: k[0], ref: Number(k.slice(1)) }));
+}
+export async function recordError(env, e) { await setS(env, "google_error", e ? `${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC · ${String(e.message || e).slice(0, 250)}` : null); }

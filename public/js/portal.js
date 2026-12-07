@@ -38,7 +38,7 @@
       consentReq: "Para continuar, marca la casilla de autorización.", curUnit: "Vais por la", next: "Próximas clases", noNext: "No hay clases programadas en las próximas semanas.", cancelled: "Cancelada", movedTag: "Cambiada de hora",
       yourTime: "Horas en tu zona horaria", groupClass: "Clase en grupo", privClass: "Clase privada", addCal: "Añadir a tu calendario",
       addCalHelp: "Suscríbete una vez y tus clases aparecerán en tu calendario, con el enlace de Meet. Si una clase se cancela o cambia, se actualiza sola (Google puede tardar unas horas).",
-      gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copiar enlace", copied: "Copiado", join: "Entrar", curUnitMe: "Vas por la", book: "Reservar tutoría", bookHelp: "Reserva tus 2 tutorías de 30 min del mes."
+      gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copiar enlace", copied: "Copiado", join: "Entrar", invites: (e) => `Recibes las clases como invitaciones de calendario en ${e}. Acéptalas y aparecerán en tu calendario; si una clase cambia, se actualiza sola.`, curUnitMe: "Vas por la", book: "Reservar tutoría", bookHelp: "Reserva tus 2 tutorías de 30 min del mes."
     },
     en: {
       area: "Student area", login: "Sign in", email: "Email", password: "Password", logout: "Sign out",
@@ -67,7 +67,7 @@
       consentReq: "To continue, tick the authorisation box.", curUnit: "Currently on", next: "Upcoming classes", noNext: "No classes scheduled in the coming weeks.", cancelled: "Cancelled", movedTag: "Rescheduled",
       yourTime: "Times shown in your time zone", groupClass: "Group class", privClass: "Private class", addCal: "Add to your calendar",
       addCalHelp: "Subscribe once and your classes will appear in your calendar with the Meet link. If a class is cancelled or moved, it updates by itself (Google may take a few hours).",
-      gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copy link", copied: "Copied", join: "Join", curUnitMe: "You're on", book: "Book a tutorial", bookHelp: "Book your two 30-min tutorials this month."
+      gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copy link", copied: "Copied", join: "Join", invites: (e) => `You get your classes as calendar invitations at ${e}. Accept them and they'll appear in your calendar; if a class changes, it updates by itself.`, curUnitMe: "You're on", book: "Book a tutorial", bookHelp: "Book your two 30-min tutorials this month."
     }
   };
   const t = (k, ...a) => { const v = T[lang][k]; return typeof v === "function" ? v(...a) : v; };
@@ -276,7 +276,8 @@
             <span>${x.status === "cancelled" ? `<span class="p-st p-st-off">${t("cancelled")}</span>` : x.status === "moved" ? `<span class="p-st p-st-sent">${t("movedTag")}</span>` : ""}
               ${x.status !== "cancelled" && x.meet ? `<a class="link" href="${esc(safeUrl(x.meet))}" target="_blank" rel="noopener">${t("join")}</a>` : ""}</span>
           </li>`).join("")}</ul>` : `<p class="muted">${t("noNext")}</p>`}
-        ${calUrl && hasSlots ? `
+        ${data.googleInvites && hasSlots ? `<p class="small muted p-subcal">${esc(t("invites", me.email))}</p>` : ""}
+        ${calUrl && hasSlots && !data.googleInvites ? `
         <div class="p-subcal">
           <p class="p-lbl">${t("addCal")}</p>
           <p class="small muted">${t("addCalHelp")}</p>

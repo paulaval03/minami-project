@@ -1,5 +1,6 @@
 import { CONFIG, PROGRAMS } from "../src/data/site.js";
 import { parseSlots, slotsText, expand, buildIcs, todayMadrid } from "./calendar.js";
+import { GOOGLE_SCHEMA, googleConfigured, googleStatus, googleConnectUrl, googleCallback, googleDisconnect, syncSource, syncSessionChange, allSources, recordError } from "./google.js";
 /* MINAMI PROJECT — Worker del área de alumnos.
    Sirve la web estática (env.ASSETS) y la API del portal en /api/*.
    Datos: D1 (env.DB). Archivos: Workers KV (env.FILES). */
@@ -32,6 +33,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE TABLE IF NOT EXISTS session_changes (src TEXT NOT NULL, ref_id INTEGER NOT NULL, orig TEXT NOT NULL, status TEXT NOT NULL,
      new_start TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (src, ref_id, orig))`,
+  ...GOOGLE_SCHEMA,
   `CREATE INDEX IF NOT EXISTS ix_enr_user ON enrollments(user_id)`,
   `CREATE INDEX IF NOT EXISTS ix_sess_user ON sessions(user_id)`,
   `CREATE INDEX IF NOT EXISTS ix_fail ON login_fails(email, ts)`
@@ -334,6 +336,27 @@ MAIL.session = (lang, name, status, orig, moved) => {
   return { subject: status === "cancelled" ? (en ? "Class cancelled" : "Clase cancelada") : status === "moved" ? (en ? "Class rescheduled" : "Cambio de hora de clase") : (en ? "Class back on" : "Clase restablecida"), lines };
 };
 
+/* ---------- Google Calendar: lanzar sincronizaciones en segundo plano ---------- */
+const gTitle = (x) => {
+  if (x.kind === "private") return `MINAMI · Clase privada / Private class · ${x.who}`;
+  const p = PROGRAMS.find((q) => q.id === x.program) || {};
+  return `MINAMI · ${p.lang === "ja" ? "Japonés" : "Español"} ${p.level || ""} · clase en grupo / group class`;
+};
+function gsync(ctx, env, url, sources) {
+  const list = sources.filter((x) => x && x.ref);
+  if (!list.length) return;
+  ctx.waitUntil((async () => {
+    try {
+      for (const x of list) await syncSource(env, x.src, x.ref, url.origin, gTitle);
+      await recordError(env, null);
+    } catch (e) { console.error(e); await recordError(env, e); }
+  })());
+}
+async function userSources(env, userId) {
+  const { results } = await env.DB.prepare(`SELECT id, group_id, private_n FROM enrollments WHERE user_id = ?`).bind(userId).all();
+  return results.flatMap((e) => [e.group_id ? { src: "g", ref: e.group_id } : null, e.private_n ? { src: "e", ref: e.id } : null]);
+}
+
 /* ---------- Stripe (webhook) ---------- */
 // Precio mensual esperado de cada combinación, en céntimos (sale de CONFIG.prices de la web)
 function expectedCents(program, n) {
@@ -431,8 +454,9 @@ async function stripeWebhook(req, env, url, ctx) {
   }
 
   if (ev.type === "customer.subscription.deleted") {
-    const enr = await env.DB.prepare(`SELECT e.id, e.user_id, u.name, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.stripe_sub = ?`).bind(o.id).first();
+    const enr = await env.DB.prepare(`SELECT e.id, e.user_id, e.group_id, u.name, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.stripe_sub = ?`).bind(o.id).first();
     if (!enr) return json({ ok: true, skipped: "unknown_sub" });
+    const before = await userSources(env, enr.user_id);
     await env.DB.prepare(`DELETE FROM enrollments WHERE stripe_sub = ?`).bind(o.id).run();
     const left = await env.DB.prepare(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ?`).bind(enr.user_id).first();
     if (!left.n) {
@@ -441,6 +465,7 @@ async function stripeWebhook(req, env, url, ctx) {
         env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(enr.user_id)
       ]);
     }
+    gsync(ctx, env, url, [...before, { src: "e", ref: enr.id }]);
     later(notifyTeacher(env, `Suscripción terminada: ${enr.name}`, [
       `La suscripción de ${enr.name} (${enr.email}) ha terminado.`,
       left.n ? "Le he quitado ese curso de su ficha; conserva lo demás que tiene contratado." : "Su cuenta del área de alumnos está desactivada. Sus entregas se conservan; si quieres borrarlo del todo, hazlo desde su ficha."
@@ -578,6 +603,13 @@ async function api(req, env, url, ctx) {
 
   if (path === "/api/me" && m === "GET") return json({ user: publicUser(user) });
 
+  if (path === "/api/google/callback" && m === "GET") {
+    if (user.role !== "admin") return err(403, "forbidden");
+    const r = await googleCallback(env, url.origin, url.searchParams);
+    if (r === "ok") gsync(ctx, env, url, await allSources(env));
+    return new Response(null, { status: 302, headers: { location: `/portal/admin/?google=${r}` } });
+  }
+
   if (path === "/api/calendar" && m === "GET") return json({ url: calUrl(url.origin, await calToken(env, user.id)) });
   if (path === "/api/calendar/reset" && m === "POST") {
     await env.DB.prepare(`UPDATE users SET cal_token = NULL WHERE id = ?`).bind(user.id).run();
@@ -613,6 +645,7 @@ async function api(req, env, url, ctx) {
     ).bind(user.id, ...sa.args).all();
     return json({
       booking_url: (await getSettings(env)).booking_url,
+      googleInvites: (await googleStatus(env)).connected,
       upcoming: await (async () => {
         const t = todayMadrid();
         const list = await loadSessions(env, user.id, t, isoDay(Date.parse(t) + 28 * 864e5));
@@ -685,7 +718,21 @@ async function api(req, env, url, ctx) {
       env.DB.prepare(`SELECT (SELECT COUNT(*) FROM submissions WHERE corrected_at IS NULL) AS pending`)
     ]);
     return json({ students: users.results, groups: groups.results, enrollments: enr.results, pending: counts.results[0].pending,
-      settings: await getSettings(env), mailEnabled: mailEnabled(env), stripeEnabled: !!env.STRIPE_WEBHOOK_SECRET });
+      settings: await getSettings(env), mailEnabled: mailEnabled(env), stripeEnabled: !!env.STRIPE_WEBHOOK_SECRET, google: await googleStatus(env) });
+  }
+
+  if (R[0] === "google") {
+    if (R[1] === "connect" && m === "POST") {
+      if (!googleConfigured(env)) return err(503, "google_not_configured");
+      return json({ url: await googleConnectUrl(env, url.origin) });
+    }
+    if (R[1] === "disconnect" && m === "POST") { await googleDisconnect(env); return json({ ok: true }); }
+    if (R[1] === "sources" && m === "GET") return json({ sources: await allSources(env) });
+    if (R[1] === "sync" && m === "POST") {
+      const b = await body(req);
+      try { await syncSource(env, b.src === "e" ? "e" : "g", intOrNull(b.ref), url.origin, gTitle); await recordError(env, null); return json({ ok: true }); }
+      catch (e) { await recordError(env, e); return err(502, "google_error"); }
+    }
   }
 
   if (R[0] === "settings" && m === "PUT") {
@@ -725,6 +772,7 @@ async function api(req, env, url, ctx) {
       .bind(email, name, str(b.learner, 120) || null, b.lang === "en" ? "en" : "es", str(b.notes, 2000), active, id)];
     if (!active) stmts.push(env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(id));
     await env.DB.batch(stmts);
+    gsync(ctx, env, url, await userSources(env, id));
     return json({ ok: true });
   }
   if (R[0] === "students" && R[1] && R[2] === "invite" && m === "POST") {
@@ -735,6 +783,7 @@ async function api(req, env, url, ctx) {
     return json({ ok: true, invite: tok, sent });
   }
   if (R[0] === "students" && R[1] && !R[2] && m === "DELETE") {
+    const srcBefore = await userSources(env, id);
     const { results: subs } = await env.DB.prepare(`SELECT id FROM submissions WHERE user_id = ?`).bind(id).all();
     const { results: mats } = await env.DB.prepare(`SELECT id FROM materials WHERE user_id = ? AND kind = 'file'`).bind(id).all();
     await Promise.all([
@@ -750,18 +799,22 @@ async function api(req, env, url, ctx) {
       env.DB.prepare(`DELETE FROM invites WHERE user_id = ?`).bind(id),
       env.DB.prepare(`DELETE FROM users WHERE id = ? AND role = 'student'`).bind(id)
     ]);
+    gsync(ctx, env, url, srcBefore);
     return json({ ok: true });
   }
 
   /* Matrículas (lo que tiene contratado) */
   if (R[0] === "enrollments") {
     if (m === "DELETE" && R[1]) {
+      const old = await env.DB.prepare(`SELECT group_id FROM enrollments WHERE id = ?`).bind(id).first();
       await env.DB.prepare(`DELETE FROM enrollments WHERE id = ?`).bind(id).run();
+      gsync(ctx, env, url, [{ src: "e", ref: id }, old?.group_id ? { src: "g", ref: old.group_id } : null]);
       return json({ ok: true });
     }
     if ((m === "POST" && !R[1]) || (m === "PUT" && R[1])) {
       const b = await body(req);
       if (!PROGRAM_IDS.includes(b.program)) return err(400, "invalid");
+      const oldEnr = R[1] ? await env.DB.prepare(`SELECT group_id FROM enrollments WHERE id = ?`).bind(id).first() : null;
       const privateN = [0, 4, 8].includes(Number(b.private_n)) ? Number(b.private_n) : 0;
       if (b.program === "private" && !privateN) return err(400, "invalid");
       const meet = str(b.private_meet, 500);
@@ -773,11 +826,14 @@ async function api(req, env, url, ctx) {
       if (m === "POST") {
         const u = await env.DB.prepare(`SELECT id FROM users WHERE id = ? AND role = 'student'`).bind(intOrNull(b.user_id)).first();
         if (!u) return err(400, "invalid");
-        await env.DB.prepare(`INSERT INTO enrollments (program, group_id, private_n, private_schedule, private_meet, current_unit, private_slots, private_start, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-          .bind(...vals, u.id, now()).run();
+        const r = await env.DB.prepare(`INSERT INTO enrollments (program, group_id, private_n, private_schedule, private_meet, current_unit, private_slots, private_start, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+          .bind(...vals, u.id, now()).first();
+        gsync(ctx, env, url, [{ src: "e", ref: r.id }, vals[1] ? { src: "g", ref: vals[1] } : null]);
       } else {
         await env.DB.prepare(`UPDATE enrollments SET program = ?, group_id = ?, private_n = ?, private_schedule = ?, private_meet = ?, current_unit = ?, private_slots = ?, private_start = ? WHERE id = ?`)
           .bind(...vals, id).run();
+        gsync(ctx, env, url, [{ src: "e", ref: id }, vals[1] ? { src: "g", ref: vals[1] } : null,
+          oldEnr?.group_id && oldEnr.group_id !== vals[1] ? { src: "g", ref: oldEnr.group_id } : null]);
       }
       return json({ ok: true });
     }
@@ -790,6 +846,7 @@ async function api(req, env, url, ctx) {
         env.DB.prepare(`UPDATE enrollments SET group_id = NULL WHERE group_id = ?`).bind(id),
         env.DB.prepare(`DELETE FROM groups_ WHERE id = ?`).bind(id)
       ]);
+      gsync(ctx, env, url, [{ src: "g", ref: id }]);
       return json({ ok: true });
     }
     if ((m === "POST" && !R[1]) || (m === "PUT" && R[1])) {
@@ -799,8 +856,10 @@ async function api(req, env, url, ctx) {
       if (meet && !validUrl(meet)) return err(400, "invalid_url");
       const day = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || "") ? v : null;
       const vals = [name, b.program, str(b.schedule_es, 500), str(b.schedule_en, 500), meet, day(b.start_date), b.active === false ? 0 : 1, JSON.stringify(parseSlots(b.slots)), day(b.end_date)];
-      if (m === "POST") await env.DB.prepare(`INSERT INTO groups_ (name, program, schedule_es, schedule_en, meet_url, start_date, active, slots, end_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(...vals).run();
+      let gid = id;
+      if (m === "POST") gid = (await env.DB.prepare(`INSERT INTO groups_ (name, program, schedule_es, schedule_en, meet_url, start_date, active, slots, end_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(...vals).first()).id;
       else await env.DB.prepare(`UPDATE groups_ SET name = ?, program = ?, schedule_es = ?, schedule_en = ?, meet_url = ?, start_date = ?, active = ?, slots = ?, end_date = ? WHERE id = ?`).bind(...vals, id).run();
+      gsync(ctx, env, url, [{ src: "g", ref: gid }]);
       return json({ ok: true });
     }
   }
@@ -825,8 +884,11 @@ async function api(req, env, url, ctx) {
     else await env.DB.prepare(`INSERT INTO session_changes (src, ref_id, orig, status, new_start, created_at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(src, ref_id, orig) DO UPDATE SET status = excluded.status, new_start = excluded.new_start, created_at = excluded.created_at`)
       .bind(src, ref, orig, b.action === "cancel" ? "cancelled" : "moved", b.action === "move" ? b.new_start : null, now()).run();
+    ctx.waitUntil(syncSessionChange(env, src, ref, orig, b.action === "cancel" ? "cancelled" : b.action === "move" ? "moved" : "restored", b.new_start)
+      .then(() => recordError(env, null)).catch((e) => recordError(env, e)));
     let notified = 0;
-    if (b.notify && mailEnabled(env)) {
+    // Con Google conectado, Google ya avisa a los invitados: no se duplica el email
+    if (b.notify && mailEnabled(env) && !(await googleStatus(env)).connected) {
       const q = src === "g"
         ? env.DB.prepare(`SELECT DISTINCT u.* FROM users u JOIN enrollments e ON e.user_id = u.id WHERE e.group_id = ? AND u.active = 1`).bind(ref)
         : env.DB.prepare(`SELECT u.* FROM users u JOIN enrollments e ON e.user_id = u.id WHERE e.id = ? AND u.active = 1`).bind(ref);
