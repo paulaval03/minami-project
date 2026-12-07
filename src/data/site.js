@@ -20,9 +20,9 @@ export const CONFIG = {
   // Formularios: pega aquí el endpoint de Formspree o Tally (POST).
   // Vacío = el formulario funciona en modo prueba y no envía nada.
   forms: {
-    contact: "",
-    masterclass: "",
-    newsletter: ""
+    contact: "https://formspree.io/f/moewvqar",
+    masterclass: "https://formspree.io/f/xgayvewq",
+    newsletter: "https://formspree.io/f/xpprwzae"
   },
 
   email: "hola@minami-project.com",
