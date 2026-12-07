@@ -144,6 +144,18 @@ export function renderPage(html, lang) {
   }
   root.querySelectorAll("[data-photo]").forEach((el) => el.removeAttribute("data-photo"));
 
+  // Placeholders por idioma (data-ph-es / data-ph-en)
+  root.querySelectorAll("[data-ph-es]").forEach((el) => {
+    el.setAttribute("placeholder", el.getAttribute("data-ph-" + lang) || el.getAttribute("data-ph-es"));
+    el.removeAttribute("data-ph-es"); el.removeAttribute("data-ph-en");
+  });
+
+  // Textos de opciones guardados por idioma (data-es / data-en)
+  root.querySelectorAll("[data-es]").forEach((el) => {
+    el.set_content(esc(el.getAttribute("data-" + lang) || el.getAttribute("data-es")));
+    el.removeAttribute("data-es"); el.removeAttribute("data-en");
+  });
+
   // 3. Precios y precio fundador
   root.querySelectorAll("[data-p]").forEach((el) => el.set_content(esc(priceText(el.getAttribute("data-p"), lang))));
   root.querySelectorAll("[data-pricetext]").forEach((el) => el.set_content(esc(priceText(el.getAttribute("data-pricetext"), lang))));
