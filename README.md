@@ -66,3 +66,9 @@ Cada cambio que subas a GitHub se publica solo.
 - `BREVO_API_KEY`: emails del área de alumnos (enlaces de acceso, recuperar contraseña, avisos). Sin ella, el portal funciona igual pero sin emails.
 - `STRIPE_WEBHOOK_SECRET`: webhook de Stripe en `https://minami-project.com/api/stripe/webhook` con los eventos `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted` e `invoice.payment_failed`. Al pagar se crea el alumno con lo contratado; al terminar la suscripción se le quita y, si no le queda nada, se desactiva su cuenta.
 - El formulario de la web añade `client_reference_id` al enlace de pago (`<curso>_<privadas>_<idioma>`). El Worker comprueba que el importe coincide con `CONFIG.prices`; si cambias precios en Stripe, cámbialos también allí.
+
+### Calendario
+
+- Cada grupo tiene un horario fijo (días y horas en hora de España), fecha de inicio y, opcionalmente, de fin. Las privadas de cada alumno tienen su propio horario fijo.
+- Pestaña «Calendario» del panel: ver las próximas 6 semanas, cancelar o mover una clase suelta (con aviso por email opcional) y suscribirse al calendario de la profesora.
+- Cada alumno tiene su enlace de suscripción (`/api/cal/<token>.ics`) en su área. El calendario incluye desde 30 días atrás hasta 6 meses adelante.

@@ -35,7 +35,10 @@
       sendLink: "Enviar enlace", forgotSent: "Si hay una cuenta con ese email, te acabamos de enviar el enlace. Revisa también la carpeta de spam.", backLogin: "← Volver a entrar",
       resetTitle: (n) => `Hola, ${n}. Elige una contraseña nueva`, resetBtn: "Guardar y entrar",
       learnerOf: (n) => `Área de ${n}`, consent: (n) => `Soy el padre, la madre o el tutor legal de ${n} y autorizo que MINAMI PROJECT trate sus datos para darle las clases, según la política de privacidad.`,
-      consentReq: "Para continuar, marca la casilla de autorización.", curUnit: "Vais por la", curUnitMe: "Vas por la", book: "Reservar tutoría", bookHelp: "Reserva tus 2 tutorías de 30 min del mes."
+      consentReq: "Para continuar, marca la casilla de autorización.", curUnit: "Vais por la", next: "Próximas clases", noNext: "No hay clases programadas en las próximas semanas.", cancelled: "Cancelada", movedTag: "Cambiada de hora",
+      yourTime: "Horas en tu zona horaria", groupClass: "Clase en grupo", privClass: "Clase privada", addCal: "Añadir a tu calendario",
+      addCalHelp: "Suscríbete una vez y tus clases aparecerán en tu calendario, con el enlace de Meet. Si una clase se cancela o cambia, se actualiza sola (Google puede tardar unas horas).",
+      gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copiar enlace", copied: "Copiado", join: "Entrar", curUnitMe: "Vas por la", book: "Reservar tutoría", bookHelp: "Reserva tus 2 tutorías de 30 min del mes."
     },
     en: {
       area: "Student area", login: "Sign in", email: "Email", password: "Password", logout: "Sign out",
@@ -61,12 +64,15 @@
       sendLink: "Send link", forgotSent: "If there's an account with that email, we've just sent you the link. Check your spam folder too.", backLogin: "← Back to sign in",
       resetTitle: (n) => `Hi, ${n}. Choose a new password`, resetBtn: "Save and sign in",
       learnerOf: (n) => `${n}'s area`, consent: (n) => `I am ${n}'s parent or legal guardian and I authorise MINAMI PROJECT to process their data to teach the classes, as set out in the privacy policy.`,
-      consentReq: "To continue, tick the authorisation box.", curUnit: "Currently on", curUnitMe: "You're on", book: "Book a tutorial", bookHelp: "Book your two 30-min tutorials this month."
+      consentReq: "To continue, tick the authorisation box.", curUnit: "Currently on", next: "Upcoming classes", noNext: "No classes scheduled in the coming weeks.", cancelled: "Cancelled", movedTag: "Rescheduled",
+      yourTime: "Times shown in your time zone", groupClass: "Group class", privClass: "Private class", addCal: "Add to your calendar",
+      addCalHelp: "Subscribe once and your classes will appear in your calendar with the Meet link. If a class is cancelled or moved, it updates by itself (Google may take a few hours).",
+      gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copy link", copied: "Copied", join: "Join", curUnitMe: "You're on", book: "Book a tutorial", bookHelp: "Book your two 30-min tutorials this month."
     }
   };
   const t = (k, ...a) => { const v = T[lang][k]; return typeof v === "function" ? v(...a) : v; };
 
-  let me = null, data = null, status = {};
+  let me = null, data = null, status = {}, calUrl = "";
 
   function setLang(l, persist = true) {
     lang = l;
@@ -255,6 +261,34 @@
       </div>`).join("");
   }
 
+  function nextBlock() {
+    const up = data.upcoming || [];
+    const hasSlots = up.length > 0;
+    const when = (ms) => new Date(ms).toLocaleString(lang === "en" ? "en-GB" : "es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+    const webcal = calUrl ? calUrl.replace(/^https?:/, "webcal:") : "";
+    return `
+      <section class="p-sec">
+        <h2 class="p-h2">${t("next")}</h2>
+        ${hasSlots ? `<p class="small muted">${t("yourTime")} (${esc(Intl.DateTimeFormat().resolvedOptions().timeZone || "")})</p>
+        <ul class="p-next">${up.map((x) => `
+          <li class="${x.status === "cancelled" ? "is-off" : ""}">
+            <span><strong>${esc(when(x.startMs))}</strong> · ${x.kind === "group" ? t("groupClass") : t("privClass")}</span>
+            <span>${x.status === "cancelled" ? `<span class="p-st p-st-off">${t("cancelled")}</span>` : x.status === "moved" ? `<span class="p-st p-st-sent">${t("movedTag")}</span>` : ""}
+              ${x.status !== "cancelled" && x.meet ? `<a class="link" href="${esc(safeUrl(x.meet))}" target="_blank" rel="noopener">${t("join")}</a>` : ""}</span>
+          </li>`).join("")}</ul>` : `<p class="muted">${t("noNext")}</p>`}
+        ${calUrl && hasSlots ? `
+        <div class="p-subcal">
+          <p class="p-lbl">${t("addCal")}</p>
+          <p class="small muted">${t("addCalHelp")}</p>
+          <div class="btn-row p-row">
+            <a class="btn btn-ink p-small" href="https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}" target="_blank" rel="noopener">${t("gcal")}</a>
+            <a class="btn p-small" href="${esc(webcal)}">${t("ical")}</a>
+            <button type="button" class="btn p-small" data-copy="${esc(calUrl)}">${t("copyLink")}</button>
+          </div>
+        </div>` : ""}
+      </section>`;
+  }
+
   function viewDashboard() {
     const pending = data.assignments.filter((a) => !a.sub_id).length;
     const tasks = [...data.assignments].sort((a, b) => (!!a.sub_id - !!b.sub_id) || (!!a.corrected_at - !!b.corrected_at));
@@ -266,6 +300,7 @@
         ${data.enrollments.length ? `<div class="p-cards">${data.enrollments.map(enrollmentCard).join("")}</div>` : `<p class="muted">${t("noEnr")}</p>`}
         ${DATA.stripePortal ? `<p class="p-manage"><a class="link" href="${esc(safeUrl(DATA.stripePortal))}" target="_blank" rel="noopener">${t("manage")}</a><span class="muted small"> · ${t("manageHelp")}</span></p>` : ""}
       </section>
+      ${nextBlock()}
       <section class="p-sec">
         <h2 class="p-h2">${t("tasks")}${pending ? ` <span class="p-count">${pending}</span>` : ""}</h2>
         ${tasks.length ? tasks.map(taskItem).join("") : `<p class="muted">${t("noTasks")}</p>`}
@@ -289,7 +324,8 @@
   }
 
   async function loadDashboard() {
-    data = await api("/api/student");
+    const [d, c] = await Promise.all([api("/api/student"), api("/api/calendar").catch(() => ({}))]);
+    data = d; calUrl = c.url || "";
     viewDashboard();
   }
 
@@ -321,6 +357,13 @@
       await api("/api/logout", { method: "POST" }).catch(() => {});
       me = null; data = null; location.href = "/portal/";
     }
+  });
+
+  main.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-copy]");
+    if (!b) return;
+    try { await navigator.clipboard.writeText(b.dataset.copy); } catch {}
+    b.textContent = t("copied");
   });
 
   main.addEventListener("submit", async (e) => {

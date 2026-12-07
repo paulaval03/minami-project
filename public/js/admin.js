@@ -87,7 +87,7 @@
   async function refresh() { S = await api("/api/admin/overview"); }
 
   function shell(inner) {
-    const tabs = [["alumnos", "Alumnos"], ["grupos", "Grupos"], ["materiales", "Materiales"], ["tareas", "Tareas"], ["ajustes", "Ajustes"]];
+    const tabs = [["alumnos", "Alumnos"], ["grupos", "Grupos"], ["materiales", "Materiales"], ["tareas", "Tareas"], ["calendario", "Calendario"], ["ajustes", "Ajustes"]];
     main.innerHTML = `
       <nav class="p-tabs" aria-label="Secciones">
         ${tabs.map(([k, l]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ""}>${l}${k === "tareas" && S.pending ? ` <span class="p-count">${S.pending}</span>` : ""}</button>`).join("")}
@@ -101,6 +101,7 @@
     if (k === "alumnos") return shell(openStudent ? studentDetail(openStudent) : studentsList());
     if (k === "grupos") return shell(groupsPane());
     if (k === "ajustes") return shell(settingsPane());
+    if (k === "calendario") { const r = await api("/api/admin/sessions" + (calFrom ? "?from=" + calFrom : "")); return shell(calendarPane(r)); }
     if (k === "materiales") { const r = await api("/api/admin/materials"); return shell(materialsPane(r.materials)); }
     if (k === "tareas") {
       if (openTask) { const r = await api(`/api/admin/assignments/${openTask.id}/submissions`); return shell(submissionsPane(openTask, r.submissions)); }
@@ -164,6 +165,26 @@
       </section>`;
   }
 
+  /* --- Editor de horario fijo (días y horas en hora de España) --- */
+  const DAYN = ["", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+  const slotsTextEs = (v) => parseSl(v).map((x) => `${DAYN[x.d]} ${x.t}`).join(", ");
+  const parseSl = (v) => { try { const a = typeof v === "string" ? JSON.parse(v || "[]") : v || []; return Array.isArray(a) ? a : []; } catch { return []; } };
+  const slotRow = (sl, defMin) => `
+    <div class="p-slot">
+      <select name="sd" aria-label="Día">${DAYN.slice(1).map((n, i) => `<option value="${i + 1}" ${sl && sl.d === i + 1 ? "selected" : ""}>${n}</option>`).join("")}</select>
+      <input name="st" type="time" value="${esc(sl?.t || "")}" aria-label="Hora" required>
+      <span class="p-slot-m"><input name="sm" type="number" min="15" max="240" step="5" value="${esc(sl?.m || defMin)}" aria-label="Minutos"> min</span>
+      <button type="button" class="link p-linkbtn" data-del-slot aria-label="Quitar">Quitar</button>
+    </div>`;
+  const slotsEditor = (slots, defMin, label) => `
+    <div class="full p-slots" data-def="${defMin}">
+      <span class="lbl">${label}</span>
+      <div class="p-slot-list">${parseSl(slots).map((x) => slotRow(x, defMin)).join("")}</div>
+      <button type="button" class="btn p-small" data-add-slot>+ Añadir día</button>
+      <p class="small muted p-hint">En hora de España. Con esto se generan las clases del calendario de los alumnos y el tuyo.</p>
+    </div>`;
+  const readSlots = (f) => [...f.querySelectorAll(".p-slot")].map((r) => ({ d: Number(r.querySelector("[name=sd]").value), t: r.querySelector("[name=st]").value, m: Number(r.querySelector("[name=sm]").value) || 60 })).filter((x) => x.t);
+
   function enrForm(e, uid) {
     const prog = e ? e.program : "es-a1a2";
     return `
@@ -172,7 +193,9 @@
         <div class="p-if-course"><label>Grupo</label><select name="group_id">${groupOpts(prog, e?.group_id)}</select></div>
         <div><label>Clases privadas al mes</label><select name="private_n">
           ${[0, 4, 8].map((n) => `<option value="${n}" ${n === (e?.private_n ?? 0) ? "selected" : ""}>${n ? n + " clases" : "Ninguna"}</option>`).join("")}</select></div>
-        <div class="p-if-priv"><label>Horario de las privadas</label><input name="private_schedule" value="${esc(e?.private_schedule || "")}" placeholder="Ej.: martes y jueves 10:00 (hora de España)"></div>
+        <div class="p-if-priv full">${slotsEditor(e?.private_slots, 50, "Horario fijo de las privadas")}</div>
+        <div class="p-if-priv"><label>Primera clase privada</label><input name="private_start" type="date" value="${esc(e?.private_start || "")}"></div>
+        <div class="p-if-priv"><label>Texto del horario (opcional)</label><input name="private_schedule" value="${esc(e?.private_schedule || "")}" placeholder="Vacío = se genera solo"></div>
         <div class="p-if-course"><label>Unidad por la que va</label><input name="current_unit" type="number" min="1" max="99" value="${esc(e?.current_unit ?? "")}" placeholder="Vacío = sin indicar"></div>
         ${e?.stripe_sub ? `<p class="full small muted">Creado automáticamente al pagar en Stripe. Si cancela, se quita solo cuando termine la suscripción.</p>` : ""}
         <div class="p-if-priv full"><label>Enlace de Meet de las privadas</label><input name="private_meet" value="${esc(e?.private_meet || "")}" placeholder="https://meet.google.com/…"></div>
@@ -218,6 +241,57 @@
       </section>`;
   }
 
+  /* --- Calendario --- */
+  let calFrom = null, moving = null;
+  const calLinks = (u) => {
+    const webcal = u.replace(/^https?:/, "webcal:");
+    return `
+      <div class="btn-row p-row">
+        <a class="btn btn-ink p-small" href="https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}" target="_blank" rel="noopener">Añadir a Google Calendar</a>
+        <a class="btn p-small" href="${esc(webcal)}">Apple / Outlook</a>
+        <button type="button" class="btn p-small" data-copy="${esc(u)}">Copiar enlace</button>
+      </div>`;
+  };
+  function calendarPane(r) {
+    const byDay = new Map();
+    r.sessions.forEach((x) => { const d = x.local.slice(0, 10); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(x); });
+    const dayLabel = (d) => { const t = new Date(d + "T12:00:00").toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" }); return t.charAt(0).toUpperCase() + t.slice(1); };
+    const shift = (n) => new Date(Date.parse(r.from + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+    const row = (x) => {
+      const key = `${x.src}|${x.ref}|${x.orig}`;
+      const st = x.status === "cancelled" ? '<span class="p-st p-st-off">Cancelada</span>' : x.status === "moved" ? `<span class="p-st p-st-sent">Cambiada · era ${esc(x.orig.slice(8, 10) + "/" + x.orig.slice(5, 7) + " " + x.orig.slice(11))}</span>` : "";
+      return `
+        <li class="p-sess ${x.status === "cancelled" ? "is-off" : ""}">
+          <span class="p-sess-t">${esc(x.local.slice(11))}</span>
+          <span class="p-sess-n">${esc(x.title)} <span class="muted small">· ${x.minutes} min</span> ${st}</span>
+          <span class="p-nowrap">
+            ${x.status === "scheduled" ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}">Cancelar</button> · <button type="button" class="link p-linkbtn" data-sess-move="${esc(key)}">Mover</button>`
+              : `<button type="button" class="link p-linkbtn" data-sess-restore="${esc(key)}">Deshacer</button>`}
+          </span>
+          ${moving === key ? `
+            <form class="p-move full" data-key="${esc(key)}">
+              <label>Nueva fecha y hora (hora de España)</label>
+              <div class="inline-form"><input name="when" type="datetime-local" value="${esc(x.local)}" required><button class="btn btn-ink p-small" type="submit">Mover</button><button class="btn p-small" type="button" data-move-cancel>Cerrar</button></div>
+            </form>` : ""}
+        </li>`;
+    };
+    return `
+      <section class="p-sec"><h2 class="p-h2">Tu calendario</h2>
+        <p class="muted small">Suscríbete una vez y verás todas las clases (grupos y privadas) en tu calendario. Los cambios que hagas aquí se actualizan solos, aunque Google puede tardar unas horas en reflejarlos.</p>
+        ${calLinks(r.calendar)}
+      </section>
+      <section class="p-sec">
+        <div class="p-calnav">
+          <button type="button" class="btn p-small" data-cal-from="${shift(-42)}">← Anteriores</button>
+          <span class="muted small">Del ${esc(dayLabel(r.from))} al ${esc(dayLabel(r.to))}</span>
+          <button type="button" class="btn p-small" data-cal-from="${shift(42)}">Siguientes →</button>
+        </div>
+        ${S.mailEnabled ? `<label class="check" style="margin-top:1rem"><input type="checkbox" id="calNotify" checked> Avisar por email a los alumnos cuando cancele o mueva una clase</label>` : ""}
+        ${r.sessions.length ? [...byDay.entries()].map(([d, list]) => `<h3 class="p-h3 p-day">${esc(dayLabel(d))}</h3><ul class="p-sesslist">${list.map(row).join("")}</ul>`).join("")
+          : `<p class="muted">No hay clases en estas fechas. Pon el horario fijo en cada grupo (pestaña Grupos) y en las privadas de cada alumno.</p>`}
+      </section>`;
+  }
+
   /* --- Ajustes --- */
   function settingsPane() {
     const st = S.settings || {};
@@ -247,10 +321,15 @@
       <form id="groupForm" class="p-form p-grid" data-id="${g ? g.id : ""}" novalidate>
         <div><label>Nombre del grupo *</label><input name="name" value="${esc(g?.name || "")}" placeholder="Ej.: A1–A2 Mañana enero" required></div>
         <div><label>Curso *</label><select name="program">${progOpts(g?.program || "es-a1a2")}</select></div>
-        <div><label>Horario (español)</label><input name="schedule_es" value="${esc(g?.schedule_es || "")}" placeholder="Lunes y miércoles 10:00 (hora de España)"></div>
-        <div><label>Horario (inglés)</label><input name="schedule_en" value="${esc(g?.schedule_en || "")}" placeholder="Mondays and Wednesdays 10:00 (Spain time)"></div>
-        <div><label>Enlace fijo de Meet</label><input name="meet_url" value="${esc(g?.meet_url || "")}" placeholder="https://meet.google.com/…"></div>
+        ${slotsEditor(g?.slots, 60, "Horario fijo de clases")}
         <div><label>Fecha de inicio</label><input name="start_date" type="date" value="${esc(g?.start_date || "")}"></div>
+        <div><label>Fecha de fin (opcional)</label><input name="end_date" type="date" value="${esc(g?.end_date || "")}"></div>
+        <div class="full"><label>Enlace fijo de Meet</label><input name="meet_url" value="${esc(g?.meet_url || "")}" placeholder="https://meet.google.com/…"></div>
+        <details class="full"><summary class="p-sum small">Texto del horario personalizado (opcional)</summary>
+          <div class="p-grid" style="margin-top:.8rem">
+            <div><label>En español</label><input name="schedule_es" value="${esc(g?.schedule_es || "")}" placeholder="Vacío = se genera solo"></div>
+            <div><label>En inglés</label><input name="schedule_en" value="${esc(g?.schedule_en || "")}" placeholder="Empty = generated"></div>
+          </div></details>
         <label class="check full"><input type="checkbox" name="active" ${!g || g.active ? "checked" : ""}> Grupo abierto</label>
         <p class="p-msg full" role="alert"></p>
         <div class="full btn-row p-row"><button class="btn btn-ink p-small" type="submit">${g ? "Guardar cambios" : "Crear grupo"}</button>
@@ -264,7 +343,7 @@
       <section class="p-sec"><h2 class="p-h2">Grupos</h2>
         ${S.groups.length ? `<div class="tbl-wrap"><table class="p-table"><thead><tr><th>Grupo</th><th>Horario</th><th>Alumnos</th><th></th></tr></thead><tbody>
         ${S.groups.map((x) => `<tr><td><strong>${esc(x.name)}</strong>${x.active ? "" : ' <span class="p-st p-st-off">Cerrado</span>'}<br><span class="muted small">${esc(programLabel(x.program, "es"))}${x.start_date ? " · empieza " + esc(fmtDate(x.start_date, "es")) : ""}</span></td>
-          <td class="small">${esc(x.schedule_es || "—")}</td>
+          <td class="small">${esc(x.schedule_es || slotsTextEs(x.slots) || "—")}</td>
           <td>${S.enrollments.filter((e) => e.group_id === x.id).length}</td>
           <td class="p-nowrap"><button type="button" class="link p-linkbtn" data-edit-group="${x.id}">Editar</button> · <button type="button" class="link p-linkbtn" data-del-group="${x.id}">Borrar</button></td></tr>`).join("")}
         </tbody></table></div>` : `<p class="muted">Aún no hay grupos.</p>`}
@@ -400,7 +479,19 @@
     if (!b) return;
     const d = b.dataset;
     try {
-      if (d.tab) { openStudent = null; openTask = null; editGroup = null; editTask = null; lastInvite = null; await refresh(); return show(d.tab); }
+      if (d.tab) { openStudent = null; openTask = null; editGroup = null; editTask = null; lastInvite = null; calFrom = null; moving = null; await refresh(); return show(d.tab); }
+      if ("addSlot" in d) { const box = b.closest(".p-slots"); box.querySelector(".p-slot-list").insertAdjacentHTML("beforeend", slotRow(null, Number(box.dataset.def))); return; }
+      if ("delSlot" in d) { b.closest(".p-slot").remove(); return; }
+      if (d.calFrom) { calFrom = d.calFrom; moving = null; return show("calendario"); }
+      if (d.sessMove) { moving = d.sessMove; return show("calendario"); }
+      if ("moveCancel" in d) { moving = null; return show("calendario"); }
+      if (d.sessCancel || d.sessRestore) {
+        const [src, ref, orig] = (d.sessCancel || d.sessRestore).split("|");
+        if (d.sessCancel && !confirm("¿Cancelar esta clase?")) return;
+        const notify = !!document.getElementById("calNotify")?.checked;
+        await api("/api/admin/sessions", { method: "POST", json: { src, ref, orig, action: d.sessCancel ? "cancel" : "restore", notify } });
+        return show("calendario");
+      }
       if (d.copy) { await navigator.clipboard.writeText(d.copy).catch(() => {}); b.textContent = "Copiado"; return; }
       if (d.student) { openStudent = Number(d.student); lastInvite = null; return show("alumnos"); }
       if ("back" in d) { openStudent = null; lastInvite = null; return show("alumnos"); }
@@ -449,17 +540,23 @@
         await refresh(); show("alumnos"); return;
       }
       if (f.classList.contains("p-enr")) {
-        const payload = { user_id: f.dataset.user, program: el.program.value, group_id: el.program.value === "private" ? null : el.group_id.value, private_n: el.private_n.value, private_schedule: el.private_schedule.value, private_meet: el.private_meet.value, current_unit: el.program.value === "private" ? null : el.current_unit.value };
+        const payload = { user_id: f.dataset.user, program: el.program.value, group_id: el.program.value === "private" ? null : el.group_id.value, private_n: el.private_n.value, private_schedule: el.private_schedule.value, private_meet: el.private_meet.value, private_slots: readSlots(f), private_start: el.private_start.value, current_unit: el.program.value === "private" ? null : el.current_unit.value };
         if (payload.program === "private" && payload.private_n === "0") { msg(m, "Para clases privadas sueltas elige 4 u 8 clases."); btn.disabled = false; return; }
         await api(f.dataset.enr ? `/api/admin/enrollments/${f.dataset.enr}` : "/api/admin/enrollments", { method: f.dataset.enr ? "PUT" : "POST", json: payload });
         await refresh(); return show("alumnos");
+      }
+      if (f.classList.contains("p-move")) {
+        const [src, ref, orig] = f.dataset.key.split("|");
+        const notify = !!document.getElementById("calNotify")?.checked;
+        await api("/api/admin/sessions", { method: "POST", json: { src, ref, orig, action: "move", new_start: el.when.value.slice(0, 16), notify } });
+        moving = null; return show("calendario");
       }
       if (f.id === "settingsForm") {
         await api("/api/admin/settings", { method: "PUT", json: { booking_url: el.booking_url.value, notify_email: el.notify_email.value } });
         await refresh(); show("ajustes"); return;
       }
       if (f.id === "groupForm") {
-        const payload = { name: el.name.value, program: el.program.value, schedule_es: el.schedule_es.value, schedule_en: el.schedule_en.value, meet_url: el.meet_url.value, start_date: el.start_date.value, active: el.active.checked };
+        const payload = { name: el.name.value, program: el.program.value, schedule_es: el.schedule_es.value, schedule_en: el.schedule_en.value, meet_url: el.meet_url.value, start_date: el.start_date.value, end_date: el.end_date.value, slots: readSlots(f), active: el.active.checked };
         await api(f.dataset.id ? `/api/admin/groups/${f.dataset.id}` : "/api/admin/groups", { method: f.dataset.id ? "PUT" : "POST", json: payload });
         editGroup = null; await refresh(); return show("grupos");
       }

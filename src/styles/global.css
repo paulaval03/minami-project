@@ -517,7 +517,7 @@ details.p-box[open] .p-sum{margin-bottom:1rem}
 @media (max-width:760px){
   .p-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);width:100%}
   .p-tabs button{justify-content:center;border:0;background:var(--paper);padding:.75rem .5rem}
-  .p-tabs button:last-child{grid-column:span 2}
+  .p-tabs button:last-child{grid-column:auto / -1}
 }
 .p-learner{margin:-.2rem 0 0;color:var(--mute)}
 .p-unitnow{margin:.8rem 0 0}
@@ -530,3 +530,24 @@ details.p-box[open] .p-sum{margin-bottom:1rem}
 .hdr-portal,.hdr-portal svg{flex-shrink:0}
 .nav .nav-portal{display:none}
 @media (max-width:1420px){.nav .nav-portal{display:block;color:var(--accent)}}
+
+/* Horario fijo y calendario */
+.p-slots{display:grid;gap:.6rem;justify-items:start}
+.p-slot-list{display:grid;gap:.5rem;width:100%}
+.p-slot{display:grid;grid-template-columns:minmax(8rem,1fr) 8rem auto auto;gap:.6rem;align-items:center;max-width:34rem}
+.p-slot-m{display:flex;align-items:center;gap:.4rem;white-space:nowrap}
+.p-slot-m input{width:5.5rem}
+@media (max-width:520px){.p-slot{grid-template-columns:1fr 1fr}.p-slot-m{grid-column:1}}
+.p-calnav{display:flex;flex-wrap:wrap;gap:.8rem;align-items:center;justify-content:space-between}
+.p-day{margin-top:1.8rem}
+.p-sesslist{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.p-sess{display:grid;grid-template-columns:4rem 1fr auto;gap:.4rem 1rem;align-items:baseline;padding:.7rem 0;border-bottom:1px solid var(--line)}
+.p-sess .full{grid-column:1 / -1}
+.p-sess-t{font-family:var(--serif);font-weight:600}
+.p-sess.is-off .p-sess-t,.p-sess.is-off .p-sess-n{text-decoration:line-through;color:var(--mute)}
+.p-sess.is-off .p-st{text-decoration:none}
+@media (max-width:560px){.p-sess{grid-template-columns:3.4rem 1fr}.p-sess>.p-nowrap{grid-column:2}}
+.p-next{list-style:none;margin:1rem 0 0;padding:0;border-top:1px solid var(--line)}
+.p-next li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.3rem 1rem;padding:.75rem 0;border-bottom:1px solid var(--line)}
+.p-next .is-off span:first-child{text-decoration:line-through;color:var(--mute)}
+.p-subcal{margin-top:1.4rem}
