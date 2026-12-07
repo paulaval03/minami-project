@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://minami-project.com/sitemap-index.xml

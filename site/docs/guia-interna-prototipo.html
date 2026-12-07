@@ -1,0 +1,196 @@
+<div class="guide">
+  <div class="wrap page-hero"><div>
+    <p class="kicker">Documento interno del prototipo. Eliminar antes de publicar.</p>
+    <h1>Guía de arquitectura, SEO y decisiones</h1>
+    <p class="lead">Lo que no se ve en la web pero la sostiene.</p>
+  </div></div>
+  <section class="sec" style="padding-top:0"><div class="wrap">
+
+    <h2>1. Mapa de URLs (producción)</h2>
+    <p>Una URL por página y por idioma, con <code>hreflang</code> es / en / x-default. Cada programa tiene página propia indexable: es donde se ganan las búsquedas por nivel.</p>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>Página</th><th>ES</th><th>EN</th><th>Búsqueda principal</th></tr></thead>
+      <tbody>
+        <tr><th>Inicio</th><td><code>/es/</code></td><td><code>/en/</code></td><td>academia online español japonés</td></tr>
+        <tr><th>Español</th><td><code>/es/espanol-para-extranjeros/</code></td><td><code>/en/spanish-lessons-online/</code></td><td>español para extranjeros / Spanish lessons online</td></tr>
+        <tr><th>A1–A2</th><td><code>/es/programas/espanol-a1-a2/</code></td><td><code>/en/programmes/spanish-a1-a2/</code></td><td>Spanish for beginners, Spanish A1</td></tr>
+        <tr><th>B1.1</th><td><code>/es/programas/espanol-b1-1/</code></td><td><code>/en/programmes/spanish-b1-1/</code></td><td>Spanish B1 course online</td></tr>
+        <tr><th>B1.2 (próximamente)</th><td><code>/es/programas/espanol-b1-2/</code></td><td><code>/en/programmes/spanish-b1-2/</code></td><td>—</td></tr>
+        <tr><th>B2 (próximamente)</th><td><code>/es/programas/espanol-b2/</code></td><td><code>/en/programmes/spanish-b2/</code></td><td>Spanish B2 online</td></tr>
+        <tr><th>Clases privadas</th><td><code>/es/clases-privadas-espanol/</code></td><td><code>/en/private-spanish-classes/</code></td><td>clases privadas de español online / private Spanish tutor online</td></tr>
+        <tr><th>Japonés</th><td><code>/es/aprender-japones-online/</code></td><td><code>/en/japanese-lessons-online/</code></td><td>aprender japonés online, clases de japonés</td></tr>
+        <tr><th>N5</th><td><code>/es/programas/japones-n5/</code></td><td><code>/en/programmes/japanese-n5/</code></td><td>japonés N5, JLPT N5</td></tr>
+        <tr><th>N4 (próximamente)</th><td><code>/es/programas/japones-n4/</code></td><td><code>/en/programmes/japanese-n4/</code></td><td>japonés N4, JLPT N4</td></tr>
+                <tr><th>Masterclass</th><td><code>/es/masterclass/</code></td><td><code>/en/masterclass/</code></td><td>masterclass gratuita de español/japonés</td></tr>
+        <tr><th>Programas</th><td><code>/es/programas/</code></td><td><code>/en/programmes/</code></td><td>—</td></tr>
+        <tr><th>Metodología</th><td><code>/es/metodologia/</code></td><td><code>/en/method/</code></td><td>—</td></tr>
+        <tr><th>Sobre</th><td><code>/es/sobre-minami/</code></td><td><code>/en/about/</code></td><td>—</td></tr>
+        <tr><th>FAQ</th><td><code>/es/preguntas-frecuentes/</code></td><td><code>/en/faq/</code></td><td>long tail</td></tr>
+        <tr><th>Contacto</th><td><code>/es/contacto/</code></td><td><code>/en/contact/</code></td><td>—</td></tr>
+        <tr><th>Reservadas</th><td colspan="3"><code>/es/cultura/</code> (MINAMI CULTURE), <code>/es/comunidad/</code>, <code>/es/blog/</code>, <code>/es/test-de-nivel/</code>, <code>/es/programas/japones-n3/</code> (cuando exista el nivel), <code>app.</code> subdominio para área de alumnos</td></tr>
+      </tbody>
+    </table></div>
+    <h3>SEO técnico</h3>
+    <ul>
+      <li>Este prototipo usa rutas <code>#/</code> en un solo archivo: sirve para validar diseño y copy, pero Google no lo indexa como páginas separadas. Hay que migrarlo a páginas estáticas reales antes de lanzar.</li>
+      <li>Schema: <code>EducationalOrganization</code> en todo el sitio, <code>Course</code> + <code>Offer</code> en cada programa, <code>FAQPage</code> en preguntas.</li>
+      <li>Titles: patrón «[Programa/tema] online | MINAMI PROJECT». Una H1 por página. Sin repetir keywords en bloque.</li>
+      <li>Blog (cuando exista): contenido que responde dudas reales de alumnos, no relleno. Ej.: «Cómo pedir cita en el centro de salud», «Hiragana o katakana: por dónde empezar».</li>
+    </ul>
+
+    <h2>2. Arquitectura de marca</h2>
+    <ul>
+      <li><strong>MINAMI PROJECT</strong> es la marca madre. Hoy tiene una línea: idiomas (español + japonés).</li>
+      <li>Espacio reservado para <strong>MINAMI CULTURE</strong> y <strong>Comunidad</strong>: entran en la navegación como una entrada más cuando existan, sin rediseño. El símbolo 南 y el trazo de tinta funcionan igual para ambas líneas.</li>
+      <li>Programas nombrados en inglés (marca internacional), con descripción en el idioma de la página.</li>
+    </ul>
+
+    <h2>3. Sistema visual</h2>
+    <div class="swatches">
+      <div><i style="background:#1c1b19"></i>Tinta #1c1b19</div>
+      <div><i style="background:#f1ede5"></i>Papel #f1ede5</div>
+      <div><i style="background:#e6dfd2"></i>Papel 2 #e6dfd2</div>
+      <div><i style="background:#cdc4b4"></i>Línea #cdc4b4</div>
+      <div><i style="background:#6c685f"></i>Gris #6c685f</div>
+      <div><i style="background:#3e5563"></i>Aonibi #3e5563</div>
+    </div>
+    <ul style="margin-top:1.5rem">
+      <li>Titulares: Shippori Mincho (serif de origen japonés, cubre latín y japonés). Texto: Albert Sans. Pincel: Yuji Syuku, solo para 南 y みなみ.</li>
+      <li>Un único momento de movimiento: el trazo de tinta del hero. Nada de animaciones por sección.</li>
+      <li>Acento azul pizarra (aonibi) en vez de rojo: japonés sin cliché y conecta con el mar de Cádiz.</li>
+      <li>Modo oscuro incluido. Estructura con filetes y espacio, no tarjetas con sombra.</li>
+    </ul>
+
+    <h2>4. Captación</h2>
+    <ul>
+      <li><strong>Orientador de nivel</strong> (ya en la web): recomienda programa y lleva al formulario con los datos rellenados. Es el lead magnet con más sentido porque responde a la duda que bloquea la compra.</li>
+      <li><strong>Lista de espera del siguiente nivel</strong>: cuando alguien termina N5 o B1.1, recoger el contacto te dice cuándo tiene sentido abrir el nivel siguiente.</li>
+      <li><strong>Guía «10 situaciones que necesitas dominar en español»</strong>: sí, porque es el propio temario de A1–A2 y B1 en pequeño. Entrega por email a cambio de suscripción. Pendiente de crear.</li>
+      <li>«Español para vivir en España» sigue siendo una buena keyword: consérvala como landing de campaña (<code>/en/spanish-lessons-online/living-in-spain/</code>), no como posicionamiento de toda la web.</li>
+      <li>No propongo guías genéricas de japonés: hay mucho gratis y no diferencian.</li>
+      <li><strong>Campañas por nacionalidad</strong>: el prototipo lee <code>?c=ejemplo</code> y muestra una franja adaptada en la página de español. En producción: landings <code>/en/spanish-lessons-online/[segmento]/</code> reutilizando bloques.</li>
+    </ul>
+
+    <h2>4bis. Embudo de captación</h2>
+    <p>Decidido: nada de clase de prueba individual gratuita. Dos puertas de entrada.</p>
+    <ul>
+      <li><strong>Masterclass gratuita</strong> (60 min, en directo, plazas limitadas, sin números de escasez). Tres sesiones: español A1–A2 (en español sencillo con apoyo en inglés), español B1.1 (en español) y japonés N5 (en español). Reúne en una sola sesión a la gente que después forma la cohorte.</li>
+      <li><strong>Llamada de nivel de 15 min</strong>, gratuita, solo visible en Contacto y al final del orientador. Confirma nivel y grupo sin regalar producto.</li>
+      <li>Clases privadas: solo de español, packs de 4 (50 €/mes) u 8 clases (95 €/mes), solas o sumadas a un curso.</li>
+      <li>Sin fecha publicada, la página de masterclass se convierte sola en lista de espera: mismo formulario, otro botón. Sirve para acumular contactos por idioma y nivel antes de la primera convocatoria.</li>
+      <li>CTA por página: inicio, español y japonés llevan a la masterclass; programas a reservar plaza; metodología a programas; sobre y FAQ a hablar conmigo.</li>
+      <li>Secuencia de email pendiente: confirmación, recordatorio 24 h y 1 h antes, y mensaje posterior con la oferta del programa. <span class="ph">[REDACTAR]</span></li>
+    </ul>
+
+    <h2>5. Stack propuesto para producción</h2>
+    <ul>
+      <li>Astro (estático, i18n nativo, programas como colección de contenido editable) en Netlify, Vercel o Cloudflare Pages.</li>
+      <li>Formularios: Tally o Formspree → CRM ligero (Brevo, que además cubre email marketing).</li>
+      <li>Reservas: Cal.com. Pagos: Stripe con una suscripción mensual por alumno; si suma clases privadas a su curso, van como segundo concepto de la misma suscripción.</li>
+      <li>Clases: <span class="ph">[Google Meet / Zoom — decidir]</span>. Área de alumnos: más adelante, en subdominio.</li>
+      <li>Precios y programas en un único archivo de datos (en este prototipo: <code>CONFIG</code>, <code>INCLUDES</code> y <code>PROGRAMS</code> en el script). Para abrir un nivel «Próximamente» basta con quitar <code>soon:true</code> en <code>PROGRAMS</code>.</li>
+    </ul>
+
+
+    <h2>9. Implementación paso a paso</h2>
+    <p>Del prototipo a la web publicada. Cada bloque es un paso cerrado: si paras a la mitad, lo anterior sigue funcionando.</p>
+
+    <h3>9.1 Dominio y correo</h3>
+    <ul>
+      <li>Registra el dominio en Namecheap, Porkbun o Dinahosting. Elige el <code>.com</code> y, si está libre, el <code>.es</code> para redirigirlo al principal.</li>
+      <li>Correo con tu dominio: Google Workspace Business Starter, Zoho Mail o el correo incluido en un hosting. Configura SPF, DKIM y DMARC el primer día: sin eso, los recordatorios de la masterclass acaban en spam.</li>
+      <li>Crea las direcciones <code>hola@</code> (público) y <code>admin@</code> (facturación y altas en servicios).</li>
+    </ul>
+
+    <h3>9.2 Crear el proyecto</h3>
+    <pre><code>npm create astro@latest minami-project -- --template minimal --typescript strict
+cd minami-project
+npx astro add sitemap
+npm install
+npm run dev</code></pre>
+    <p>En <code>astro.config.mjs</code>, configura el sitio y los idiomas:</p>
+    <pre><code>export default defineConfig({
+  site: 'https://minamiproject.com',
+  i18n: { defaultLocale: 'es', locales: ['es', 'en'], routing: { prefixDefaultLocale: true } },
+  integrations: [sitemap()]
+});</code></pre>
+
+    <h3>9.3 Estructura de archivos</h3>
+    <pre><code>src/
+  data/programas.json     · nivel, nombre, para quién, contenidos, precio
+  data/precios.json       · una sola fuente de verdad para los importes
+  data/masterclass.json   · sesiones y fechas (sin fecha = lista de espera)
+  data/faq.json
+  components/  Header · Footer · ProgramCard · Faq · LevelFinder · MasterclassList
+  layouts/Base.astro      · head, hreflang, schema, header y footer
+  pages/es/index.astro · espanol · japones · masterclass · programas ...
+  pages/en/index.astro · spanish · japanese · masterclass · programmes ...
+  pages/es/programas/[slug].astro   · una página por programa, desde programas.json
+  styles/tokens.css       · copiar las variables de color y tipografía del prototipo</code></pre>
+    <p>El CSS y el copy salen tal cual del prototipo. Lo único que cambia de verdad es que cada página pasa a ser un archivo con su propia URL, y que los textos de los dos idiomas dejan de convivir en el mismo HTML.</p>
+
+    <h3>9.4 SEO en el layout</h3>
+    <ul>
+      <li><code>&lt;link rel="alternate" hreflang="es|en|x-default"&gt;</code> en todas las páginas, apuntando a su equivalente.</li>
+      <li><code>title</code> y <code>meta description</code> por página, tomados de la tabla del punto 1.</li>
+      <li>JSON-LD: <code>EducationalOrganization</code> en el layout, <code>Course</code> en cada página de programa, <code>FAQPage</code> en preguntas.</li>
+      <li><code>robots.txt</code> con el enlace al <code>sitemap.xml</code> que genera la integración.</li>
+    </ul>
+
+    <h3>9.5 Publicar</h3>
+    <pre><code>git init &amp;&amp; git add . &amp;&amp; git commit -m "Primera versión"
+gh repo create minami-project --private --source=. --push</code></pre>
+    <p>En Cloudflare Pages: conectar el repositorio, comando de build <code>npm run build</code>, carpeta de salida <code>dist</code>. Cada push despliega solo y genera una URL de vista previa. Después, en el panel del dominio, apuntar los DNS al hosting y esperar a que el certificado HTTPS se emita.</p>
+
+    <h3>9.6 Formularios y correo</h3>
+    <ul>
+      <li>Crear en Tally tres formularios: contacto, inscripción a masterclass y lista de espera. Incrustarlos o usar su endpoint desde el formulario propio para no perder el diseño.</li>
+      <li>Conectar Tally con Brevo mediante su integración nativa, etiquetando cada contacto con idioma, nivel y origen.</li>
+      <li>Automatización en Brevo para la masterclass: confirmación inmediata con el enlace, recordatorio 24 h antes, recordatorio 1 h antes y correo de seguimiento al día siguiente con la oferta del programa.</li>
+      <li>Marcar la casilla de privacidad como obligatoria y guardar la fecha y hora del consentimiento.</li>
+    </ul>
+
+    <h3>9.7 Reservas, aula y cobros</h3>
+    <ul>
+      <li>Cal.com para la llamada de nivel de 15 minutos, conectado al calendario y a la sala de videollamada.</li>
+      <li>Stripe: cuatro precios mensuales recurrentes (curso de español 60 €, curso de japonés 50 €, privadas 4 × 50 €, privadas 8 × 95 €). Una Checkout Session en modo suscripción con una o dos líneas: un cargo, una factura con dos conceptos y una fecha de renovación. Los IDs van en <code>CONFIG.stripe</code>. Activar el portal de cliente para que cada alumno cancele o cambie el pack de privadas sin tocar el curso. El curso de japonés nunca lleva la línea de privadas.</li>
+      <li>No publicar el botón de pago hasta tener las condiciones de contratación cerradas y el alta fiscal resuelta.</li>
+    </ul>
+
+    <h3>9.8 Antes de abrir al público</h3>
+    <ul>
+      <li>Rellenar todos los corchetes, incluidos los de las páginas legales, y borrar de la web esta guía interna.</li>
+      <li>Probar en móvil real: formularios, orientador de nivel, cambio de idioma y enlaces del pie.</li>
+      <li>Alta en Google Search Console verificando por DNS y envío del sitemap.</li>
+      <li>Analítica instalada y un objetivo definido: inscripciones a la masterclass.</li>
+      <li>Correo de prueba a una cuenta de Gmail y otra de Outlook para comprobar que no cae en spam.</li>
+    </ul>
+
+    <h2>10. Textos legales</h2>
+    <p>El prototipo ya incluye borradores de aviso legal, privacidad, cookies y condiciones de contratación, enlazados desde el pie. Están redactados para este negocio concreto (clases en línea, grupos, menores, pagos recurrentes), pero llevan huecos entre corchetes y deben revisarse con una gestoría o un abogado antes de publicarlos. Los puntos que más ojo requieren: el régimen fiscal y si los precios llevan impuestos, la política de ausencias y bajas, el listado final de proveedores que tratan datos y el tratamiento de datos de menores.</p>
+
+    <h2>6. Decisiones pendientes</h2>
+    <ul>
+      <li>Fechas reales de las masterclass y cuántas al mes. Sin fecha, la página funciona como lista de espera.</li>
+      <li>¿Se graba la masterclass y se envía a quien no asiste?</li>
+      <li>Exámenes de español: ¿DELE, SIELE o ambos? (solo en clases privadas)</li>
+      <li>Duración de cada clase privada.</li>
+      <li>Nombre y contenidos del B1.2.</li>
+      <li>Condiciones del precio fundador: descuento, duración, nº exacto de plazas.</li>
+      <li>Política de ausencias, recuperación, cambio de grupo y bajas.</li>
+      <li>Mínimo de alumnos para abrir grupo y qué pasa si no se llena.</li>
+      <li>Adolescentes: ¿grupos separados de adultos? ¿edad mínima? ¿informe a familias?</li>
+      <li>Idioma de apoyo en clases de español (inglés, otros).</li>
+      <li>Plataforma de videollamada, horarios y zona horaria de referencia.</li>
+      <li>Precios con o sin IVA y régimen fiscal: consultar con gestoría.</li>
+    </ul>
+
+    <h2>7. Riesgos a revisar antes de lanzar</h2>
+    <ul>
+      <li><strong>Preply</strong>: sus normas prohíben dar o recibir clases de usuarios de Preply fuera de la plataforma. No usar la web para trasladar alumnos de Preply ni publicar el bloque «¿Me conoces de Preply?» sin revisarlo.</li>
+      <li><strong>Menores</strong>: certificado negativo de delitos de naturaleza sexual (LOPIVI) si se trabaja de forma habitual con adolescentes; consentimiento parental para datos de menores de 14 años (LOPDGDD art. 7), con un proyecto de ley en trámite que lo sube a 16.</li>
+      <li><strong>Testimonios</strong>: solo reales y con autorización por escrito. Las reseñas de Preply pertenecen al contexto de Preply.</li>
+      <li><strong>Legal web</strong>: aviso legal, privacidad, cookies y condiciones de contratación antes de cobrar.</li>
+    </ul>
+  </div></section>
+</div>

@@ -1,0 +1,58 @@
+  <div class="wrap page-hero">
+    <div>
+      <p class="kicker"><span class="es">Masterclass gratuita</span><span class="en">Free masterclass</span></p>
+      <h1><span class="es">Una hora gratis para ver cómo se aprende aquí.</span><span class="en">One free hour to see how we learn here.</span></h1>
+      <p class="lead"><span class="es">Una sesión en directo, en grupo reducido y con plazas limitadas. Sales con algo que puedes usar el mismo día, no con una demostración.</span><span class="en">A live session, in a small group, with limited places. You leave with something you can use the same day, not with a demo.</span></p>
+      <div class="btn-row"><a class="btn btn-ink" href="#/masterclass" data-scroll="mcList"><span class="es">Elige tu sesión</span><span class="en">Choose your session</span></a></div>
+    </div>
+    <span class="glyph" aria-hidden="true">会</span>
+  </div>
+
+  <section class="sec">
+    <div class="wrap">
+      <h2><span class="es">Cómo funciona</span><span class="en">How it works</span></h2>
+      <div class="principles">
+        <div><b><span class="es">60 minutos en directo</span><span class="en">60 live minutes</span></b><p><span class="es">Una clase real, no una presentación del proyecto.</span><span class="en">A real class, not a pitch about the project.</span></p></div>
+        <div><b><span class="es">Un tema útil por sí mismo</span><span class="en">A topic that's useful on its own</span></b><p><span class="es">Aunque no sigas con el programa, te llevas algo que funciona.</span><span class="en">Even if you don't continue, you take away something that works.</span></p></div>
+        <div><b><span class="es">Plazas limitadas</span><span class="en">Limited places</span></b><p><span class="es">Para que puedas hablar y no seas un nombre en una lista.</span><span class="en">So you can speak, and aren't just a name on a list.</span></p></div>
+      </div>
+      <p class="small muted" style="margin-top:2rem"><span class="es">Al final te cuento cómo continúa el aprendizaje en el programa del nivel que te corresponde. Sin compromiso.</span><span class="en">At the end I explain how learning continues in the programme for your level. No obligation.</span></p>
+    </div>
+  </section>
+
+  <section class="sec tint">
+    <div class="wrap">
+      <h2><span class="es">Sesiones</span><span class="en">Sessions</span></h2>
+      <p><span class="es">Cada sesión está pensada para un punto de partida distinto. Elige la tuya.</span><span class="en">Each session is designed for a different starting point. Choose yours.</span></p>
+      <div class="cards" id="mcList"></div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="wrap contact">
+      <div>
+        <h2 id="mcFormTitle"><span class="es">Guarda tu plaza</span><span class="en">Save your place</span></h2>
+        <form class="form" id="mcForm" novalidate>
+          <div><label for="m-name"><span class="es">Nombre</span><span class="en">Name</span></label><input id="m-name" name="name" required autocomplete="name"></div>
+          <div><label for="m-email">Email</label><input id="m-email" name="email" type="email" required autocomplete="email"></div>
+          <div class="full"><label for="m-session"><span class="es">Sesión</span><span class="en">Session</span></label><select id="m-session" name="session"></select></div>
+          <div class="full"><label class="check"><input type="checkbox" name="privacy" required> <span><span class="es">He leído y acepto la</span><span class="en">I have read and accept the</span> <a href="#/privacidad"><span class="es">política de privacidad</span><span class="en">privacy policy</span></a></span></label></div>
+          <p class="full small" id="mcError" role="alert" style="color:var(--accent);margin:0"></p>
+          <div class="full"><button class="btn btn-ink" type="submit" id="mcSubmit"></button></div>
+        </form>
+        <div class="ok" id="mcOk" role="status">
+          <h3><span class="es">Plaza guardada.</span><span class="en">Place saved.</span></h3>
+          <p><span class="es">Te escribo con el enlace y los detalles.</span><span class="en">I'll email you the link and the details.</span></p>
+        </div>
+      </div>
+      <aside class="side">
+        <dl>
+          <dt><span class="es">Duración</span><span class="en">Length</span></dt><dd>60 min</dd>
+          <dt><span class="es">Precio</span><span class="en">Price</span></dt><dd><span class="es">Gratuita</span><span class="en">Free</span></dd>
+          <dt><span class="es">Dónde</span><span class="en">Where</span></dt><dd>Google Meet</dd>
+          <dt><span class="es">¿No puedes ese día?</span><span class="en">Can't make that day?</span></dt><dd><span class="es">Apúntate igual y te aviso de la siguiente.</span><span class="en">Sign up anyway and I'll tell you about the next one.</span></dd>
+        </dl>
+        <p class="small muted" style="margin-top:1.5rem"><span class="es">¿Tienes alguna duda antes de apuntarte?</span><span class="en">Any questions before you sign up?</span> <a class="link" href="#/contacto" data-contact='{"intent":"question"}'><span class="es">Escríbeme</span><span class="en">Write to me</span></a></p>
+      </aside>
+    </div>
+  </section>

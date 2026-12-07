@@ -1,0 +1,25 @@
+---
+/* Raíz: lleva al idioma del navegador (español por defecto) */
+---
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MINAMI PROJECT</title>
+<meta name="robots" content="noindex">
+<link rel="alternate" hreflang="es" href="/es/">
+<link rel="alternate" hreflang="en" href="/en/">
+<meta http-equiv="refresh" content="0; url=/es/">
+<script is:inline>
+  try {
+    var saved = localStorage.getItem("minami-lang");
+    var l = saved || ((navigator.language || "es").toLowerCase().indexOf("es") === 0 ? "es" : "en");
+    location.replace("/" + l + "/");
+  } catch (e) { location.replace("/es/"); }
+</script>
+</head>
+<body>
+<p><a href="/es/">Español</a> · <a href="/en/">English</a></p>
+</body>
+</html>
