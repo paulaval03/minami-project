@@ -1,6 +1,6 @@
 # MINAMI PROJECT — web
 
-Web estática en Astro, en español (`/es/`) e inglés (`/en/`). Se publica en Cloudflare Pages.
+Web estática en Astro, en español (`/es/`) e inglés (`/en/`). Se publica en Cloudflare Workers. Incluye un área de alumnos en `/portal/` y el panel de la profesora en `/portal/admin/`.
 
 ## Dónde se cambia cada cosa
 
@@ -52,3 +52,11 @@ Cada cambio que subas a GitHub se publica solo.
 - Páginas propias por curso (`/es/precios/espanol-a1-a2/`…) para SEO por nivel.
 - Traducir al inglés las páginas legales (ahora el pie en inglés enlaza a la versión en español).
 - `docs/guia-interna-prototipo.html`: la guía del prototipo, solo como referencia; no se publica.
+
+## Área de alumnos
+
+- Código del servidor: `worker/index.js`. Páginas: `src/pages/portal/`. Scripts: `public/js/portal*.js` y `public/js/admin.js`.
+- Datos en Cloudflare D1 (`minami-portal`) y archivos en Workers KV (máx. 20 MB por archivo). Se crean solos en el primer despliegue.
+- Primera vez: en Cloudflare → el Worker → Settings → Variables and Secrets, crea un **Secret** `SETUP_KEY` con una clave larga. Entra en `/portal/admin/`, pon esa clave y crea la cuenta de la profesora. Después del alta, la clave ya no sirve para nada.
+- Botón «Suscripción y facturas» del alumno: pega el enlace de inicio de sesión del portal de cliente de Stripe en `CONFIG.stripePortal`.
+- Probar en local: crea `.dev.vars` con `SETUP_KEY=lo-que-quieras`, ejecuta `npm run build` y `npx wrangler dev`.

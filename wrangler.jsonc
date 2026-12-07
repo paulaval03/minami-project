@@ -1,8 +1,16 @@
 {
   "name": "minami-project",
+  "main": "./worker/index.js",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "404-page"
-  }
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
+  },
+  // Base de datos del área de alumnos. Cloudflare la crea sola en el primer despliegue.
+  "d1_databases": [{ "binding": "DB", "database_name": "minami-portal" }],
+  // Archivos del área de alumnos (materiales, tareas y correcciones).
+  "kv_namespaces": [{ "binding": "FILES" }],
+  "observability": { "enabled": true }
 }

@@ -1,0 +1,48 @@
+---
+import "../styles/global.css";
+import { CONFIG, PROGRAMS, INCLUDES } from "../data/site.js";
+
+const { title, script } = Astro.props;
+const data = {
+  email: "hola@minami-project.com",
+  stripePortal: CONFIG.stripePortal,
+  prices: CONFIG.prices,
+  programs: [
+    ...PROGRAMS.map((p) => ({ id: p.id, lang: p.lang, level: p.level, name: p.name, price: p.price, soon: !!p.soon })),
+    { id: "private", lang: "es", level: "", name: "Clases privadas", price: null, soon: false }
+  ],
+  includes: INCLUDES
+};
+---
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;600&family=Shippori+Mincho:wght@500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Yuji+Syuku&text=%E5%8D%97%E3%81%BF%E3%81%AA&display=swap" rel="stylesheet">
+</head>
+<body class="portal">
+<header class="hdr">
+  <div class="wrap hdr-in">
+    <a class="logo" href="/" aria-label="MINAMI PROJECT">
+      <span class="logo-k" aria-hidden="true">南</span>
+      <span class="logo-w">MINAMI<br>PROJECT</span>
+    </a>
+    <span class="p-area" id="pArea"></span>
+    <div class="hdr-tools p-tools" id="pTools"></div>
+  </div>
+</header>
+<main id="main" class="wrap p-main" aria-live="polite">
+  <p class="muted" id="pLoading">…</p>
+</main>
+<script type="application/json" id="portal-data" set:html={JSON.stringify(data)} />
+<script is:inline src="/js/portal-common.js"></script>
+<script is:inline src={script} defer></script>
+</body>
+</html>

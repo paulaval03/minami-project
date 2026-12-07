@@ -28,6 +28,11 @@ export const CONFIG = {
   email: "hola@minami-project.com",
   whatsapp: "",            // p. ej. "34600000000" (vacío = no se muestra)
 
+  /* Enlace de inicio de sesión del portal de cliente de Stripe
+     (Stripe → Configuración → Portal de cliente → «Enlace de inicio de sesión»).
+     Vacío = el área de alumnos no muestra el botón de suscripción y facturas. */
+  stripePortal: "",
+
   /* Stripe Payment Links: un enlace por combinación.
      Clave = "<curso>:<clases privadas>". Vacío = el pago aún no está conectado. */
   paymentLinks: {

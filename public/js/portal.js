@@ -1,0 +1,317 @@
+/* Área de alumnos */
+(function () {
+  "use strict";
+  const { DATA, esc, safeUrl, richText, api, fmtSize, fmtDate, programLabel, program, MAX_FILE } = window.MP;
+  const main = document.getElementById("main");
+  const tools = document.getElementById("pTools");
+  const params = new URLSearchParams(location.search);
+
+  let lang = params.get("lang") === "en" ? "en" : params.get("lang") === "es" ? "es" : null;
+  try { lang = lang || localStorage.getItem("mp-lang"); } catch {}
+  if (lang !== "en") lang = lang === "es" ? "es" : (navigator.language || "").toLowerCase().startsWith("es") ? "es" : "en";
+
+  const T = {
+    es: {
+      area: "Área de alumnos", login: "Entrar", email: "Email", password: "Contraseña", logout: "Salir",
+      loginHelp: `¿Aún no tienes acceso o has olvidado tu contraseña? Escribe a <a href="mailto:${DATA.email}">${DATA.email}</a> y te mando un enlace nuevo.`,
+      badLogin: "Email o contraseña incorrectos.", tooMany: "Demasiados intentos. Espera 15 minutos y vuelve a probar.",
+      hello: (n) => `Hola, ${n}`, actTitle: (n) => `Hola, ${n}. Crea tu contraseña`,
+      actLead: "Con ella entrarás a tu área de alumno: tus clases, materiales y tareas.",
+      pw2: "Repite la contraseña", pwRule: "Mínimo 10 caracteres.", pwMismatch: "Las contraseñas no coinciden.", weak: "La contraseña debe tener al menos 10 caracteres.",
+      save: "Guardar", create: "Crear contraseña y entrar", inviteBad: "Este enlace ya se ha usado o ha caducado. Pide uno nuevo a tu profesora.",
+      contracted: "Lo que tienes contratado", noEnr: "Todavía no tienes ningún curso asignado. Si acabas de reservar, tu profesora lo activará en breve.",
+      perMonth: "/mes", group: "Grupo", schedule: "Horario", starts: "Empieza el", joinClass: "Entrar a clase", joinPrivate: "Entrar a la clase privada",
+      privN: (n) => `${n} clases privadas de 50 min al mes`, privAddon: (n) => `+ ${n} clases privadas de 50 min al mes`, privSchedule: "Horario de tus clases privadas",
+      tbd: "Tu profesora te confirmará el horario.", manage: "Suscripción y facturas", manageHelp: "Cambia tu tarjeta, descarga facturas o cancela tu suscripción.",
+      tasks: "Tareas", noTasks: "No tienes tareas por ahora.", unit: (n) => `Unidad ${n}`, general: "General", due: "Entrega antes del",
+      st_todo: "Pendiente", st_sent: "Entregada", st_done: "Corregida", yourAnswer: "Tu respuesta", attach: "Adjuntar archivo (opcional, máx. 20 MB)",
+      send: "Entregar", resend: "Volver a entregar", sent: "Entregada. Tu profesora la corregirá en la próxima tutoría o antes.",
+      yourFile: "Tu archivo", feedback: "Corrección de tu profesora", fbFile: "Archivo corregido", correctedOn: "Corregida el",
+      materials: "Materiales", noMat: "Aún no hay materiales.", open: "Abrir", download: "Descargar", account: "Tu cuenta",
+      changePw: "Cambiar contraseña", currentPw: "Contraseña actual", newPw: "Nueva contraseña", pwChanged: "Contraseña cambiada.",
+      tooBig: "El archivo pesa más de 20 MB.", error: "Algo ha fallado. Inténtalo de nuevo.", sending: "Enviando…",
+      emptyTask: "Escribe tu respuesta o adjunta un archivo.", locked: "Esta tarea ya está corregida."
+    },
+    en: {
+      area: "Student area", login: "Sign in", email: "Email", password: "Password", logout: "Sign out",
+      loginHelp: `No access yet or forgot your password? Write to <a href="mailto:${DATA.email}">${DATA.email}</a> and I'll send you a new link.`,
+      badLogin: "Wrong email or password.", tooMany: "Too many attempts. Wait 15 minutes and try again.",
+      hello: (n) => `Hi, ${n}`, actTitle: (n) => `Hi, ${n}. Create your password`,
+      actLead: "You'll use it to enter your student area: your classes, materials and homework.",
+      pw2: "Repeat password", pwRule: "At least 10 characters.", pwMismatch: "Passwords don't match.", weak: "Your password must be at least 10 characters.",
+      save: "Save", create: "Create password and sign in", inviteBad: "This link has already been used or has expired. Ask your teacher for a new one.",
+      contracted: "Your plan", noEnr: "You don't have a course assigned yet. If you've just booked, your teacher will activate it shortly.",
+      perMonth: "/month", group: "Group", schedule: "Schedule", starts: "Starts on", joinClass: "Join class", joinPrivate: "Join private class",
+      privN: (n) => `${n} private 50-min classes a month`, privAddon: (n) => `+ ${n} private 50-min classes a month`, privSchedule: "Your private class schedule",
+      tbd: "Your teacher will confirm the schedule.", manage: "Subscription and invoices", manageHelp: "Change your card, download invoices or cancel your subscription.",
+      tasks: "Homework", noTasks: "No homework for now.", unit: (n) => `Unit ${n}`, general: "General", due: "Due by",
+      st_todo: "To do", st_sent: "Submitted", st_done: "Corrected", yourAnswer: "Your answer", attach: "Attach a file (optional, max. 20 MB)",
+      send: "Submit", resend: "Submit again", sent: "Submitted. Your teacher will correct it in your next tutorial or sooner.",
+      yourFile: "Your file", feedback: "Your teacher's correction", fbFile: "Corrected file", correctedOn: "Corrected on",
+      materials: "Materials", noMat: "No materials yet.", open: "Open", download: "Download", account: "Your account",
+      changePw: "Change password", currentPw: "Current password", newPw: "New password", pwChanged: "Password changed.",
+      tooBig: "The file is larger than 20 MB.", error: "Something went wrong. Please try again.", sending: "Sending…",
+      emptyTask: "Write your answer or attach a file.", locked: "This homework has already been corrected."
+    }
+  };
+  const t = (k, ...a) => { const v = T[lang][k]; return typeof v === "function" ? v(...a) : v; };
+
+  let me = null, data = null;
+
+  function setLang(l, persist = true) {
+    lang = l;
+    document.documentElement.lang = l;
+    try { localStorage.setItem("mp-lang", l); } catch {}
+    if (persist && me) api("/api/me", { method: "PUT", json: { lang: l } }).catch(() => {});
+    render();
+  }
+
+  function renderTools() {
+    document.getElementById("pArea").textContent = t("area");
+    tools.innerHTML = `
+      <div class="langs" role="group" aria-label="Idioma / Language">
+        ${["es", "en"].map((l) => l === lang ? `<span class="on" aria-current="true">${l.toUpperCase()}</span>` : `<button type="button" data-lang="${l}" lang="${l}">${l.toUpperCase()}</button>`).join("")}
+      </div>
+      ${me ? `<button type="button" class="btn p-small" id="logout">${t("logout")}</button>` : ""}`;
+  }
+
+  const msg = (el, text, ok) => { el.textContent = text || ""; el.className = "p-msg" + (ok ? " ok-msg" : text ? " err-msg" : ""); };
+
+  /* ---- Vistas ---- */
+  function viewLogin() {
+    main.innerHTML = `
+      <section class="p-narrow">
+        <h1 class="p-h1">${t("area")}</h1>
+        <form id="loginForm" class="p-form" novalidate>
+          <div><label for="lEmail">${t("email")}</label><input id="lEmail" type="email" autocomplete="username" required></div>
+          <div><label for="lPw">${t("password")}</label><input id="lPw" type="password" autocomplete="current-password" required></div>
+          <p class="p-msg" id="lMsg" role="alert"></p>
+          <button class="btn btn-ink" type="submit">${t("login")}</button>
+        </form>
+        <p class="small muted p-help">${t("loginHelp")}</p>
+      </section>`;
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const m = document.getElementById("lMsg"), btn = e.target.querySelector("button");
+      btn.disabled = true; msg(m, "");
+      try {
+        const r = await api("/api/login", { method: "POST", json: { email: document.getElementById("lEmail").value, password: document.getElementById("lPw").value } });
+        if (r.user.role === "admin") { location.href = "/portal/admin/"; return; }
+        await boot();
+      } catch (err) {
+        msg(m, err.status === 429 ? t("tooMany") : err.status === 401 ? t("badLogin") : t("error"));
+        btn.disabled = false;
+      }
+    });
+  }
+
+  async function viewActivate(token) {
+    let inv;
+    try { inv = await api("/api/invite?t=" + encodeURIComponent(token)); }
+    catch { main.innerHTML = `<section class="p-narrow"><h1 class="p-h1">${t("area")}</h1><p>${t("inviteBad")}</p><p class="small muted">${t("loginHelp")}</p></section>`; return; }
+    if (!params.get("lang") && inv.lang && inv.lang !== lang) { lang = inv.lang; renderTools(); }
+    main.innerHTML = `
+      <section class="p-narrow">
+        <h1 class="p-h1">${esc(t("actTitle", inv.name.split(" ")[0]))}</h1>
+        <p class="muted">${t("actLead")}</p>
+        <form id="actForm" class="p-form" novalidate>
+          <div><label for="aEmail">${t("email")}</label><input id="aEmail" type="email" value="${esc(inv.email)}" autocomplete="username" readonly></div>
+          <div><label for="aPw">${t("password")}</label><input id="aPw" type="password" autocomplete="new-password" minlength="10" required><p class="small muted p-hint">${t("pwRule")}</p></div>
+          <div><label for="aPw2">${t("pw2")}</label><input id="aPw2" type="password" autocomplete="new-password" required></div>
+          <p class="p-msg" id="aMsg" role="alert"></p>
+          <button class="btn btn-ink" type="submit">${t("create")}</button>
+        </form>
+      </section>`;
+    document.getElementById("actForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const m = document.getElementById("aMsg"), p1 = document.getElementById("aPw").value, p2 = document.getElementById("aPw2").value;
+      if (p1.length < 10) return msg(m, t("weak"));
+      if (p1 !== p2) return msg(m, t("pwMismatch"));
+      try {
+        await api("/api/activate", { method: "POST", json: { token, password: p1 } });
+        params.delete("t");
+        history.replaceState(null, "", "/portal/");
+        await boot();
+      } catch (err) { msg(m, err.code === "invite_invalid" ? t("inviteBad") : t("error")); }
+    });
+  }
+
+  function enrollmentCard(e) {
+    const p = program(e.program);
+    const price = e.program === "private" ? DATA.prices["priv" + e.private_n] : DATA.prices[p.price];
+    const extra = e.program !== "private" && e.private_n ? DATA.prices["priv" + e.private_n] : 0;
+    const inc = p.lang && DATA.includes[p.lang] && e.program !== "private" ? DATA.includes[p.lang].items[lang] : [];
+    const sched = e.group ? (lang === "en" ? e.group.schedule_en || e.group.schedule_es : e.group.schedule_es || e.group.schedule_en) : "";
+    return `
+      <article class="p-card">
+        <p class="p-kick">${esc(e.program === "private" ? "" : (p.lang === "ja" ? (lang === "en" ? "Japanese" : "Japonés") : (lang === "en" ? "Spanish" : "Español")) + " " + p.level)}</p>
+        <h3>${esc(e.program === "private" ? t("privN", e.private_n) : p.name)}</h3>
+        ${price ? `<p class="p-price">${price + extra} €<span class="muted">${t("perMonth")}</span></p>` : ""}
+        ${e.program !== "private" && e.private_n ? `<p>${esc(t("privAddon", e.private_n))}</p>` : ""}
+        ${inc.length ? `<ul class="p-inc">${inc.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : ""}
+        ${e.program !== "private" ? `
+          <dl class="p-dl">
+            ${e.group ? `<dt>${t("group")}</dt><dd>${esc(e.group.name)}</dd>` : ""}
+            <dt>${t("schedule")}</dt><dd>${sched ? richText(sched) : t("tbd")}</dd>
+            ${e.group && e.group.start_date ? `<dt>${t("starts")}</dt><dd>${esc(fmtDate(e.group.start_date, lang))}</dd>` : ""}
+          </dl>
+          ${e.group && e.group.meet_url ? `<a class="btn btn-ink" href="${esc(safeUrl(e.group.meet_url))}" target="_blank" rel="noopener">${t("joinClass")}</a>` : ""}` : ""}
+        ${e.private_n ? `
+          <dl class="p-dl">
+            <dt>${t("privSchedule")}</dt><dd>${e.private_schedule ? richText(e.private_schedule) : t("tbd")}</dd>
+          </dl>
+          ${e.private_meet ? `<a class="btn ${e.program === "private" ? "btn-ink" : ""}" href="${esc(safeUrl(e.private_meet))}" target="_blank" rel="noopener">${t("joinPrivate")}</a>` : ""}` : ""}
+      </article>`;
+  }
+
+  function taskItem(a) {
+    const status = a.corrected_at ? "done" : a.sub_id ? "sent" : "todo";
+    const overdue = status === "todo" && a.due && a.due < new Date().toISOString().slice(0, 10);
+    return `
+      <details class="p-task" data-status="${status}" ${status === "todo" ? "" : ""}>
+        <summary>
+          <span class="p-task-t">${esc(a.title)}<span class="muted small"> · ${a.unit ? esc(t("unit", a.unit)) : t("general")}${a.due ? ` · ${t("due")} ${esc(fmtDate(a.due, lang))}` : ""}</span></span>
+          <span class="p-st p-st-${status}${overdue ? " p-late" : ""}">${t("st_" + status)}</span>
+        </summary>
+        <div class="p-task-b">
+          ${a.instructions ? `<div class="p-instr">${richText(a.instructions)}</div>` : ""}
+          ${status === "done" ? `
+            ${a.sub_text ? `<p class="p-lbl">${t("yourAnswer")}</p><div class="p-quote">${richText(a.sub_text)}</div>` : ""}
+            ${a.sub_filename ? `<p><a class="link" href="/api/files/submission/${a.sub_id}">${t("yourFile")}: ${esc(a.sub_filename)}</a></p>` : ""}
+            <div class="p-fb">
+              <p class="p-lbl">${t("feedback")} <span class="muted small">· ${t("correctedOn")} ${esc(fmtDate(a.corrected_at, lang))}</span></p>
+              ${a.feedback ? `<div>${richText(a.feedback)}</div>` : ""}
+              ${a.fb_filename ? `<p><a class="link" href="/api/files/feedback/${a.sub_id}">${t("fbFile")}: ${esc(a.fb_filename)}</a></p>` : ""}
+            </div>` : `
+            <form class="p-form p-sub" data-task="${a.id}" novalidate>
+              <div><label for="tx${a.id}">${t("yourAnswer")}</label><textarea id="tx${a.id}" name="text">${esc(a.sub_text || "")}</textarea></div>
+              ${a.sub_filename ? `<p class="small"><a class="link" href="/api/files/submission/${a.sub_id}">${t("yourFile")}: ${esc(a.sub_filename)}</a></p>` : ""}
+              <div><label for="tf${a.id}">${t("attach")}</label><input id="tf${a.id}" name="file" type="file"></div>
+              <p class="p-msg" role="alert"></p>
+              <button class="btn btn-ink" type="submit">${status === "sent" ? t("resend") : t("send")}</button>
+            </form>`}
+        </div>
+      </details>`;
+  }
+
+  function materialsBlock(list) {
+    if (!list.length) return `<p class="muted">${t("noMat")}</p>`;
+    const byUnit = new Map();
+    list.forEach((m) => { const k = m.unit ?? 0; if (!byUnit.has(k)) byUnit.set(k, []); byUnit.get(k).push(m); });
+    const keys = [...byUnit.keys()].sort((a, b) => (a === 0) - (b === 0) || a - b);
+    return keys.map((k) => `
+      <div class="p-unit">
+        <h3 class="p-h3">${k ? esc(t("unit", k)) : t("general")}</h3>
+        <ul class="p-list">${byUnit.get(k).map((m) => `
+          <li>
+            <span>${esc(m.title)}${m.kind === "file" && m.size ? `<span class="muted small"> · ${esc(fmtSize(m.size))}</span>` : ""}</span>
+            ${m.kind === "link"
+              ? `<a class="link" href="${esc(safeUrl(m.url))}" target="_blank" rel="noopener">${t("open")}</a>`
+              : `<a class="link" href="/api/files/material/${m.id}">${t("download")}</a>`}
+          </li>`).join("")}
+        </ul>
+      </div>`).join("");
+  }
+
+  function viewDashboard() {
+    const pending = data.assignments.filter((a) => !a.sub_id).length;
+    const tasks = [...data.assignments].sort((a, b) => (!!a.sub_id - !!b.sub_id) || (!!a.corrected_at - !!b.corrected_at));
+    main.innerHTML = `
+      <h1 class="p-h1">${esc(t("hello", me.name.split(" ")[0]))}</h1>
+      <section class="p-sec">
+        <h2 class="p-h2">${t("contracted")}</h2>
+        ${data.enrollments.length ? `<div class="p-cards">${data.enrollments.map(enrollmentCard).join("")}</div>` : `<p class="muted">${t("noEnr")}</p>`}
+        ${DATA.stripePortal ? `<p class="p-manage"><a class="link" href="${esc(safeUrl(DATA.stripePortal))}" target="_blank" rel="noopener">${t("manage")}</a><span class="muted small"> · ${t("manageHelp")}</span></p>` : ""}
+      </section>
+      <section class="p-sec">
+        <h2 class="p-h2">${t("tasks")}${pending ? ` <span class="p-count">${pending}</span>` : ""}</h2>
+        ${tasks.length ? tasks.map(taskItem).join("") : `<p class="muted">${t("noTasks")}</p>`}
+      </section>
+      <section class="p-sec">
+        <h2 class="p-h2">${t("materials")}</h2>
+        ${materialsBlock(data.materials)}
+      </section>
+      <section class="p-sec">
+        <details class="p-task">
+          <summary><span class="p-task-t">${t("changePw")}</span></summary>
+          <form id="pwForm" class="p-form p-task-b" novalidate>
+            <input type="email" value="${esc(me.email)}" autocomplete="username" hidden>
+            <div><label for="cPw">${t("currentPw")}</label><input id="cPw" type="password" autocomplete="current-password"></div>
+            <div><label for="nPw">${t("newPw")}</label><input id="nPw" type="password" autocomplete="new-password" minlength="10"><p class="small muted p-hint">${t("pwRule")}</p></div>
+            <p class="p-msg" role="alert"></p>
+            <button class="btn" type="submit">${t("save")}</button>
+          </form>
+        </details>
+      </section>`;
+  }
+
+  async function loadDashboard() {
+    data = await api("/api/student");
+    viewDashboard();
+  }
+
+  function render() {
+    renderTools();
+    if (me && data) viewDashboard();
+    else if (params.get("t")) viewActivate(params.get("t"));
+    else if (!me) viewLogin();
+  }
+
+  async function boot() {
+    try { me = (await api("/api/me")).user; } catch { me = null; }
+    if (me && me.role === "admin" && !params.get("t")) { location.href = "/portal/admin/"; return; }
+    if (me && !params.get("t")) {
+      if (me.lang && !params.get("lang")) { lang = me.lang; document.documentElement.lang = lang; }
+      renderTools();
+      try { await loadDashboard(); } catch { main.innerHTML = `<p>${t("error")}</p>`; }
+      return;
+    }
+    render();
+  }
+
+  /* ---- Eventos ---- */
+  tools.addEventListener("click", async (e) => {
+    const l = e.target.closest("[data-lang]");
+    if (l) return setLang(l.dataset.lang);
+    if (e.target.closest("#logout")) {
+      await api("/api/logout", { method: "POST" }).catch(() => {});
+      me = null; data = null; location.href = "/portal/";
+    }
+  });
+
+  main.addEventListener("submit", async (e) => {
+    const f = e.target;
+    if (f.classList.contains("p-sub")) {
+      e.preventDefault();
+      const m = f.querySelector(".p-msg"), btn = f.querySelector("button[type=submit]");
+      const text = f.elements.text.value.trim(), file = f.elements.file.files[0];
+      const hadFile = !!data.assignments.find((a) => a.id === Number(f.dataset.task))?.sub_filename;
+      if (!text && !file && !hadFile) return msg(m, t("emptyTask"));
+      if (file && file.size > MAX_FILE) return msg(m, t("tooBig"));
+      btn.disabled = true; msg(m, t("sending"), true);
+      try {
+        const r = await api(`/api/assignments/${f.dataset.task}/submit`, { method: "POST", json: { text } });
+        if (file) await api(`/api/submissions/${r.id}/file`, { method: "PUT", file });
+        data = await api("/api/student");
+        viewDashboard();
+        const d = main.querySelector(`.p-sub[data-task="${f.dataset.task}"]`)?.closest("details");
+        if (d) { d.open = true; msg(d.querySelector(".p-msg"), t("sent"), true); }
+      } catch (err) {
+        msg(m, err.code === "already_corrected" ? t("locked") : err.code === "file_too_large" ? t("tooBig") : t("error"));
+        btn.disabled = false;
+      }
+    }
+    if (f.id === "pwForm") {
+      e.preventDefault();
+      const m = f.querySelector(".p-msg"), np = document.getElementById("nPw").value;
+      if (np.length < 10) return msg(m, t("weak"));
+      try {
+        await api("/api/me", { method: "PUT", json: { password: document.getElementById("cPw").value, newPassword: np } });
+        f.reset(); msg(m, t("pwChanged"), true);
+      } catch (err) { msg(m, err.status === 401 ? t("badLogin") : t("error")); }
+    }
+  });
+
+  document.documentElement.lang = lang;
+  boot();
+})();
