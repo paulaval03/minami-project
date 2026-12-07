@@ -1,0 +1,54 @@
+# MINAMI PROJECT — web
+
+Web estática en Astro, en español (`/es/`) e inglés (`/en/`). Se publica en Cloudflare Pages.
+
+## Dónde se cambia cada cosa
+
+| Quiero cambiar… | Archivo |
+|---|---|
+| Precios, enlaces de pago, formularios, email | `src/data/site.js` → `CONFIG` |
+| Abrir un nivel «Próximamente» (N4, B1.2, B2) | `src/data/site.js` → `PROGRAMS`, quitar `soon: true` |
+| Fechas y temas de las masterclass | `src/data/site.js` → `MASTERCLASS` (`date: "2027-01-14T18:30"`) |
+| Preguntas frecuentes | `src/data/site.js` → `FAQ` |
+| Títulos y descripciones SEO, URLs | `src/data/site.js` → `PAGES` |
+| Textos de cada página | `src/content/pages/<página>.html` (cada frase lleva `<span class="es">` y `<span class="en">`) |
+| Colores y estilos | `src/styles/global.css` |
+
+Al compilar, cada página sale solo en su idioma: el texto del otro idioma se elimina del HTML publicado.
+
+## Antes de publicar
+
+1. **Dominio**: `minami-project.com` (ya configurado en `SITE_URL` y en `public/robots.txt`). `minamiproject.es`, si se compra, solo redirige al principal.
+2. **Corchetes amarillos** (`[NOMBRE]`, `[EMAIL]`, `[PLATAFORMA]`…): búscalos con `grep -rn "\[" src/content/pages` y rellénalos, incluidas las páginas legales.
+3. **Formularios**: crea tres formularios en Formspree o Tally (contacto, masterclass y newsletter) y pega sus endpoints en `CONFIG.forms`. Vacío = modo prueba, no envía nada.
+4. **Pagos**: crea en Stripe un Payment Link por combinación y pégalos en `CONFIG.paymentLinks`:
+   - `es-a1a2:0`, `es-a1a2:4`, `es-a1a2:8` — curso A1–A2 solo, + 4 privadas, + 8 privadas
+   - `es-b11:0`, `es-b11:4`, `es-b11:8` — lo mismo para B1.1
+   - `ja-n5:0` — curso N5 (nunca lleva privadas)
+   - `private:4`, `private:8` — clases privadas solas
+
+   Cada Payment Link en modo suscripción mensual; los combinados llevan dos productos (curso + pack) en el mismo enlace, así que es una sola suscripción con dos líneas en la factura. Activa el portal de cliente para que puedan cancelar.
+   Flujo: el alumno rellena el formulario de reserva → se envía al endpoint de contacto → se le lleva al Payment Link con su email ya escrito. Si el enlace está vacío, solo se envía la solicitud.
+
+## Trabajar en local
+
+```bash
+npm install
+npm run dev      # http://localhost:4321
+npm run build    # genera dist/
+```
+
+## Publicar en Cloudflare Pages
+
+1. Sube esta carpeta a un repositorio privado de GitHub.
+2. Cloudflare → Workers & Pages → Create → Pages → Connect to Git → elige el repo.
+3. Framework preset: **Astro**. Build command: `npm run build`. Output directory: `dist`.
+4. Cuando la URL `*.pages.dev` esté bien, en **Custom domains** añade el dominio.
+
+Cada cambio que subas a GitHub se publica solo.
+
+## Pendiente (no bloquea publicar)
+
+- Páginas propias por curso (`/es/precios/espanol-a1-a2/`…) para SEO por nivel.
+- Traducir al inglés las páginas legales (ahora el pie en inglés enlaza a la versión en español).
+- `docs/guia-interna-prototipo.html`: la guía del prototipo, solo como referencia; no se publica.
