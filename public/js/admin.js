@@ -11,11 +11,12 @@
   try { tab = sessionStorage.getItem("mp-tab") || tab; } catch {}
 
   const PROGS = DATA.programs.filter((p) => p.id !== "private");
+  const MAX_GROUP = 6;
   const progOpts = (sel, withPrivate = false) =>
     [...PROGS, ...(withPrivate ? [{ id: "private" }] : [])]
       .map((p) => `<option value="${p.id}" ${p.id === sel ? "selected" : ""}>${esc(programLabel(p.id, "es"))}${p.soon ? " (próximamente)" : ""}</option>`).join("");
   const groupOpts = (program, sel) => `<option value="">— Sin grupo —</option>` +
-    S.groups.filter((g) => !program || g.program === program).map((g) => `<option value="${g.id}" ${g.id === Number(sel) ? "selected" : ""}>${esc(g.name)}${g.active ? "" : " (cerrado)"}</option>`).join("");
+    S.groups.filter((g) => !program || g.program === program).map((g) => { const n = S.enrollments.filter((e) => e.group_id === g.id).length; return `<option value="${g.id}" ${g.id === Number(sel) ? "selected" : ""}>${esc(g.name)} (${n}/${MAX_GROUP})${g.active ? "" : " · cerrado"}</option>`; }).join("");
   const studentOpts = (sel) => `<option value="">— Elige alumno —</option>` +
     S.students.filter((s) => s.active).map((s) => `<option value="${s.id}" ${s.id === Number(sel) ? "selected" : ""}>${esc(s.name)}</option>`).join("");
   const groupName = (id) => S.groups.find((g) => g.id === id)?.name || "";
@@ -227,7 +228,8 @@
         <form id="editStudent" class="p-form p-grid" data-id="${id}" novalidate>
           <div><label>Nombre${s.learner ? " del padre/madre/tutor" : ""}</label><input name="name" value="${esc(s.name)}"></div>
           <div><label>Si es menor: nombre del niño o niña</label><input name="learner" value="${esc(s.learner || "")}"></div>
-          <div><label>Email</label><input name="email" type="email" value="${esc(s.email)}"></div>
+          <div><label>Email</label><input name="email" type="email" value="${esc(s.email)}">
+            ${s.stripe_customer ? `<p class="small muted p-hint">Paga por Stripe. Si cambias el email aquí, cámbialo también en Stripe (Clientes → su ficha → Editar); si no, no podrá entrar en «Suscripción y facturas».</p>` : ""}</div>
           <div><label>Idioma del portal</label><select name="lang"><option value="es" ${s.lang === "es" ? "selected" : ""}>Español</option><option value="en" ${s.lang === "en" ? "selected" : ""}>Inglés</option></select></div>
           <div><label>Notas</label><input name="notes" value="${esc(s.notes || "")}"></div>
           <label class="check full"><input type="checkbox" name="active" ${s.active ? "checked" : ""}> Cuenta activa (si la desactivas, no puede entrar)</label>
@@ -309,6 +311,14 @@
           <div class="full"><button class="btn btn-ink" type="submit">Guardar</button></div>
         </form>
       </section>
+      <section class="p-sec"><h2 class="p-h2">Copia de seguridad</h2>
+        <p class="small muted">Descarga en Excel (CSV) los datos del portal. Los archivos subidos no van incluidos.</p>
+        <div class="btn-row p-row">
+          <a class="btn p-small" href="/api/admin/export/alumnos" download>Alumnos y lo contratado</a>
+          <a class="btn p-small" href="/api/admin/export/entregas" download>Tareas, entregas y correcciones</a>
+          <a class="btn p-small" href="/api/admin/export/grupos" download>Grupos y horarios</a>
+        </div>
+      </section>
       <section class="p-sec"><h2 class="p-h2">Conexiones</h2>
         <table class="p-table"><tbody>
           <tr><td><strong>Emails (Brevo)</strong><br><span class="muted small">Enlaces de acceso, avisos de tareas y correcciones, recuperar contraseña</span></td><td>${on(S.mailEnabled)}</td></tr>
@@ -366,7 +376,7 @@
         ${S.groups.length ? `<div class="tbl-wrap"><table class="p-table"><thead><tr><th>Grupo</th><th>Horario</th><th>Alumnos</th><th></th></tr></thead><tbody>
         ${S.groups.map((x) => `<tr><td><strong>${esc(x.name)}</strong>${x.active ? "" : ' <span class="p-st p-st-off">Cerrado</span>'}<br><span class="muted small">${esc(programLabel(x.program, "es"))}${x.start_date ? " · empieza " + esc(fmtDate(x.start_date, "es")) : ""}</span></td>
           <td class="small">${esc(x.schedule_es || slotsTextEs(x.slots) || "—")}</td>
-          <td>${S.enrollments.filter((e) => e.group_id === x.id).length}</td>
+          <td>${((n) => n >= MAX_GROUP ? `<strong>${n}/${MAX_GROUP}</strong> <span class="p-st p-st-todo">Completo</span>` : `${n}/${MAX_GROUP}`)(S.enrollments.filter((e) => e.group_id === x.id).length)}</td>
           <td class="p-nowrap"><button type="button" class="link p-linkbtn" data-edit-group="${x.id}">Editar</button> · <button type="button" class="link p-linkbtn" data-del-group="${x.id}">Borrar</button></td></tr>`).join("")}
         </tbody></table></div>` : `<p class="muted">Aún no hay grupos.</p>`}
       </section>`;
@@ -575,12 +585,18 @@
         await refresh(); openStudent = r.id; return show("alumnos");
       }
       if (f.id === "editStudent") {
+        const cur = S.students.find((x) => x.id === Number(f.dataset.id));
+        if (cur?.stripe_customer && el.email.value.trim().toLowerCase() !== cur.email && !confirm("Este alumno paga por Stripe. Recuerda cambiar también el email en Stripe. ¿Guardar el email nuevo?")) { btn.disabled = false; return; }
         await api(`/api/admin/students/${f.dataset.id}`, { method: "PUT", json: { name: el.name.value, email: el.email.value, learner: el.learner.value, lang: el.lang.value, notes: el.notes.value, active: el.active.checked } });
         await refresh(); show("alumnos"); return;
       }
       if (f.classList.contains("p-enr")) {
         const payload = { user_id: f.dataset.user, program: el.program.value, group_id: el.program.value === "private" ? null : el.group_id.value, private_n: el.private_n.value, private_schedule: el.private_schedule.value, private_meet: el.private_meet.value, private_slots: readSlots(f), private_start: el.private_start.value, current_unit: el.program.value === "private" ? null : el.current_unit.value };
         if (payload.program === "private" && payload.private_n === "0") { msg(m, "Para clases privadas sueltas elige 4 u 8 clases."); btn.disabled = false; return; }
+        if (payload.group_id) {
+          const others = S.enrollments.filter((x) => x.group_id === Number(payload.group_id) && x.id !== Number(f.dataset.enr || 0)).length;
+          if (others >= MAX_GROUP && !confirm(`Este grupo ya tiene ${others} alumnos (el máximo anunciado es ${MAX_GROUP}). ¿Añadirlo igualmente?`)) { btn.disabled = false; return; }
+        }
         await api(f.dataset.enr ? `/api/admin/enrollments/${f.dataset.enr}` : "/api/admin/enrollments", { method: f.dataset.enr ? "PUT" : "POST", json: payload });
         await refresh(); return show("alumnos");
       }

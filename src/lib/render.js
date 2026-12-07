@@ -57,6 +57,7 @@ function courseCards(lang, which) {
         ${addon}
         <p class="total">Total: <b data-total>${esc(perMonth(base, lang))}</b></p>
         <a class="btn btn-ink" data-buy href="${esc(contactUrl(lang, { lang: p.lang, program: p.id, addon: "0", intent: "book" }))}">${es ? "Reserva tu plaza" : "Book your place"}</a>
+        <a class="link pcard-more" href="${esc(pageUrl("curso-" + p.id, lang))}">${es ? "Ver el curso completo" : "See the full course"}</a>
       </article>`;
   }).join("");
 }
@@ -163,7 +164,7 @@ export function renderPage(html, lang) {
       const id = "s" + (i + 1); h.setAttribute("id", id);
       return `<li><a href="#${id}">${h.text.replace(/^\d+\.\s*/, "")}</a></li>`;
     });
-    toc.set_content(`<p class="legal-toc-h">Índice</p><ol>${items.join("")}</ol>`);
+    toc.set_content(`<p class="legal-toc-h">${lang === "es" ? "Índice" : "Contents"}</p><ol>${items.join("")}</ol>`);
   }
 
   // 3. Precios y precio fundador
@@ -204,4 +205,72 @@ export function renderPage(html, lang) {
   });
 
   return root.toString();
+}
+
+/* Página propia de un curso, generada a partir de PROGRAMS */
+export function courseHtml(id, lang) {
+  const es = lang === "es";
+  const p = PROGRAMS.find((x) => x.id === id);
+  const inc = INCLUDES[p.lang];
+  const ja = p.lang === "ja";
+  const kicker = ja ? (es ? `Curso de japonés · ${p.level}` : `Japanese course · ${p.level}`) : (es ? `Curso de español · ${p.level}` : `Spanish course · ${p.level}`);
+  const book = contactUrl(lang, { lang: p.lang, program: p.id, addon: "0", intent: "book" });
+  const how = es
+    ? [["16 semanas", "El curso dura 16 semanas. Al terminar, tu suscripción sigue y pasas al siguiente nivel cuando abra."],
+       ["Hasta 6 alumnos", "Grupos pequeños: hablas en todas las clases y la profesora te conoce."],
+       ["Tutorías individuales", "Dos tutorías de 30 min al mes para corregir tus tareas y resolver dudas."],
+       ["Tu área de alumno", "Horario, enlace de clase, materiales por unidad y tareas, todo en un sitio. Las clases llegan a tu calendario."],
+       ["Horario", "De lunes a viernes, entre las 8:00 y las 22:00 (hora de España). Te confirmo la hora en tu zona horaria."]]
+    : [["16 weeks", "The course lasts 16 weeks. Afterwards your subscription continues and you move up to the next level when it opens."],
+       ["Up to 6 students", "Small groups: you speak in every class and your teacher knows you."],
+       ["One-to-one tutorials", "Two 30-minute tutorials a month to correct your homework and answer your questions."],
+       ["Your student area", "Schedule, class link, materials by unit and homework, all in one place. Classes arrive in your calendar."],
+       ["Schedule", "Monday to Friday, between 8:00 and 22:00 (Spain time). I'll confirm the time in your time zone."]];
+  const privates = ja ? "" : `
+    <section class="sec"><div class="wrap">
+      <h2>${es ? "¿Quieres ir más rápido?" : "Want to go faster?"}</h2>
+      <p>${es ? `Añade a tu curso 4 u 8 clases privadas de 50 min al mes (${esc(addonLabel(4, lang).split("·")[1].trim())} o ${esc(addonLabel(8, lang).split("·")[1].trim())}), con temario hecho a tu medida.` : `Add 4 or 8 private 50-minute classes a month to your course (${esc(addonLabel(4, lang).split("·")[1].trim())} or ${esc(addonLabel(8, lang).split("·")[1].trim())}), with a syllabus built around you.`}</p>
+      <a class="link" href="${esc(pageUrl("privadas", lang))}">${es ? "Ver clases privadas" : "See private classes"}</a>
+    </div></section>`;
+  return `
+  <div class="wrap page-hero">
+    <div>
+      <p class="kicker">${esc(kicker)}</p>
+      <h1>${esc(p.name)}</h1>
+      <p class="lead">${esc(t(p.for, lang))}</p>
+      <p class="course-price">${esc(priceText(p.price, lang))}</p>
+      <div class="btn-row">
+        <a class="btn btn-ink" href="${esc(book)}">${es ? "Reserva tu plaza" : "Book your place"}</a>
+        <a class="btn" href="${esc(pageUrl("masterclass", lang))}">${es ? "Prueba la masterclass gratuita" : "Try the free masterclass"}</a>
+      </div>
+    </div>
+    <span class="glyph" aria-hidden="true">${esc(p.level.replace("–", "·"))}</span>
+  </div>
+
+  <section class="sec"><div class="wrap split">
+    <div>
+      <h2>${es ? "Qué vas a aprender" : "What you'll learn"}</h2>
+      <ul class="course-list">${t(p.learn, lang).map((i) => `<li>${esc(i)}</li>`).join("")}</ul>
+    </div>
+    <div>
+      <h2>${es ? "Qué incluye" : "What's included"}</h2>
+      <p>${esc(t(inc.format, lang))}.</p>
+      <ul class="course-list">${t(inc.items, lang).map((i) => `<li>${esc(i)}</li>`).join("")}</ul>
+    </div>
+  </div></section>
+
+  <section class="sec tint"><div class="wrap">
+    <h2>${es ? "Cómo funciona" : "How it works"}</h2>
+    <dl class="course-how">${how.map(([h, d]) => `<div><dt>${esc(h)}</dt><dd>${esc(d)}</dd></div>`).join("")}</dl>
+  </div></section>
+  ${privates}
+  <section class="sec"><div class="wrap">
+    <div class="band">
+      <div><h2>${es ? "¿Empezamos?" : "Shall we start?"}</h2><p>${es ? "Plazas limitadas por grupo. Te respondo en menos de 24 horas." : "Limited places per group. I reply within 24 hours."}</p></div>
+      <div class="btn-row" style="margin:0">
+        <a class="btn btn-ink" href="${esc(book)}">${es ? "Reserva tu plaza" : "Book your place"}</a>
+        <a class="btn" href="${esc(pageUrl("faq", lang))}">${es ? "Preguntas frecuentes" : "FAQ"}</a>
+      </div>
+    </div>
+  </div></section>`;
 }

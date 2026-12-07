@@ -106,3 +106,15 @@ export function buildIcs(name, events) {
   L.push("END:VCALENDAR");
   return L.map(fold).join("\r\n") + "\r\n";
 }
+
+/* Packs de privadas: como mucho n clases por mes natural (las sobrantes, p. ej. la 5.ª semana, no se generan) */
+export function capPerMonth(list, n) {
+  if (!n) return { kept: list, dropped: [] };
+  const count = new Map(), kept = [], dropped = [];
+  for (const x of [...list].sort((a, b) => a.orig.localeCompare(b.orig))) {
+    const mo = x.orig.slice(0, 7);
+    const c = count.get(mo) || 0;
+    if (c < n) { kept.push(x); count.set(mo, c + 1); } else dropped.push(x);
+  }
+  return { kept, dropped };
+}

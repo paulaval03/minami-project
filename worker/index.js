@@ -1,5 +1,5 @@
 import { CONFIG, PROGRAMS } from "../src/data/site.js";
-import { parseSlots, slotsText, expand, buildIcs, todayMadrid } from "./calendar.js";
+import { parseSlots, slotsText, expand, buildIcs, todayMadrid, capPerMonth } from "./calendar.js";
 import { GOOGLE_SCHEMA, googleConfigured, googleStatus, googleConnectUrl, googleCallback, googleDisconnect, syncSource, syncSessionChange, allSources, recordError } from "./google.js";
 /* MINAMI PROJECT — Worker del área de alumnos.
    Sirve la web estática (env.ASSETS) y la API del portal en /api/*.
@@ -281,7 +281,10 @@ async function loadSessions(env, userId, from, to) {
   }
   for (const e of pr.results) {
     const start = e.private_start || isoDay(e.created_at);
-    const ss = expand({ src: "e", ref: e.id, slots: parseSlots(e.private_slots), start, end: null, from, to, changes: changes.get("e" + e.id) });
+    // Se cuenta desde el día 1 del mes para respetar el límite mensual del pack
+    const monthStart = from.slice(0, 8) + "01";
+    const all = expand({ src: "e", ref: e.id, slots: parseSlots(e.private_slots), start, end: null, from: monthStart, to, changes: changes.get("e" + e.id) });
+    const ss = capPerMonth(all, e.private_n).kept.filter((x) => x.orig.slice(0, 10) >= from);
     ss.forEach((x) => out.push({ ...x, kind: "private", enr: e, program: e.program, meet: e.private_meet, who: e.learner || e.u_name }));
   }
   return out.sort((a, b) => a.startMs - b.startMs);
@@ -719,6 +722,33 @@ async function api(req, env, url, ctx) {
     ]);
     return json({ students: users.results, groups: groups.results, enrollments: enr.results, pending: counts.results[0].pending,
       settings: await getSettings(env), mailEnabled: mailEnabled(env), stripeEnabled: !!env.STRIPE_WEBHOOK_SECRET, google: await googleStatus(env) });
+  }
+
+  if (R[0] === "export" && m === "GET") {
+    const cell = (v) => { const t = v === null || v === undefined ? "" : String(v); return /[";\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+    const csv = (head, rows) => "\uFEFF" + [head, ...rows].map((r) => r.map(cell).join(";")).join("\r\n") + "\r\n";
+    const day = (ms) => ms ? new Date(ms).toISOString().slice(0, 10) : "";
+    const prog = (id) => id === "private" ? "Clases privadas" : (PROGRAMS.find((p) => p.id === id)?.level || id);
+    let name, out;
+    if (R[1] === "alumnos") {
+      const { results } = await env.DB.prepare(`SELECT u.*, e.program, e.private_n, e.current_unit, e.stripe_sub, g.name AS g_name
+        FROM users u LEFT JOIN enrollments e ON e.user_id = u.id LEFT JOIN groups_ g ON g.id = e.group_id WHERE u.role = 'student' ORDER BY u.name, e.id`).all();
+      name = "alumnos";
+      out = csv(["Nombre", "Alumno menor", "Email", "Idioma", "Activo", "Cuenta activada", "Alta", "Curso", "Grupo", "Privadas/mes", "Unidad", "Stripe", "Notas"],
+        results.map((r) => [r.name, r.learner, r.email, r.lang, r.active ? "sí" : "no", r.pw ? "sí" : "no", day(r.created_at), r.program ? prog(r.program) : "", r.g_name, r.private_n || "", r.current_unit, r.stripe_sub ? "sí" : "", r.notes]));
+    } else if (R[1] === "entregas") {
+      const { results } = await env.DB.prepare(`SELECT a.title, a.program, a.unit, a.due, u.name, u.email, s.text, s.filename, s.submitted_at, s.feedback, s.fb_filename, s.corrected_at
+        FROM submissions s JOIN assignments a ON a.id = s.assignment_id JOIN users u ON u.id = s.user_id ORDER BY a.created_at, u.name`).all();
+      name = "entregas";
+      out = csv(["Tarea", "Curso", "Unidad", "Fecha límite", "Alumno", "Email", "Respuesta", "Archivo", "Entregada", "Corrección", "Archivo corregido", "Corregida"],
+        results.map((r) => [r.title, prog(r.program), r.unit, r.due, r.name, r.email, r.text, r.filename, day(r.submitted_at), r.feedback, r.fb_filename, day(r.corrected_at)]));
+    } else if (R[1] === "grupos") {
+      const { results } = await env.DB.prepare(`SELECT g.*, (SELECT COUNT(*) FROM enrollments e WHERE e.group_id = g.id) AS n FROM groups_ g ORDER BY g.program, g.name`).all();
+      name = "grupos";
+      out = csv(["Grupo", "Curso", "Horario", "Inicio", "Fin", "Meet", "Alumnos", "Abierto"],
+        results.map((g) => [g.name, prog(g.program), g.schedule_es || slotsText(parseSlots(g.slots), "es"), g.start_date, g.end_date, g.meet_url, g.n, g.active ? "sí" : "no"]));
+    } else return err(404, "not_found");
+    return new Response(out, { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="minami-${name}-${todayMadrid()}.csv"`, "cache-control": "no-store" } });
   }
 
   if (R[0] === "google") {

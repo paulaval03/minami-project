@@ -551,3 +551,12 @@ details.p-box[open] .p-sum{margin-bottom:1rem}
 .p-next li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.3rem 1rem;padding:.75rem 0;border-bottom:1px solid var(--line)}
 .p-next .is-off span:first-child{text-decoration:line-through;color:var(--mute)}
 .p-subcal{margin-top:1.4rem}
+
+/* Página de curso */
+.course-price{font-family:var(--serif);font-size:1.6rem;margin:.4rem 0 0}
+.course-list{list-style:none;margin:1rem 0 0;padding:0;border-top:1px solid var(--line)}
+.course-list li{padding:.8rem 0;border-bottom:1px solid var(--line)}
+.course-how{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:1.8rem 2rem;margin:2rem 0 0}
+.course-how dt{font-family:var(--serif);font-weight:600;font-size:1.2rem;margin-bottom:.3rem}
+.course-how dd{margin:0;color:var(--mute)}
+.pcard-more{display:inline-block;margin-top:.9rem;font-size:.95rem}

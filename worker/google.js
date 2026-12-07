@@ -2,7 +2,7 @@
    Cada horario fijo (grupo o privadas de un alumno) es un evento recurrente en su calendario,
    con los alumnos como invitados. Las clases sueltas canceladas o movidas son excepciones. */
 
-import { TZ, parseSlots, madridToUtc, todayMadrid } from "./calendar.js";
+import { TZ, parseSlots, madridToUtc, todayMadrid, expand, capPerMonth } from "./calendar.js";
 
 const SCOPE = "https://www.googleapis.com/auth/calendar.events";
 const API = (env) => (env.GOOGLE_API_BASE || "https://www.googleapis.com") + "/calendar/v3/calendars/primary/events";
@@ -145,12 +145,25 @@ async function describeSource(env, src, ref, origin, titleFor) {
   const e = await env.DB.prepare(`SELECT e.*, u.email, u.name AS u_name, u.learner, u.active AS u_active FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.id = ?`).bind(ref).first();
   if (!e || !e.private_n || !e.u_active) return null;
   return { slots: parseSlots(e.private_slots), start: e.private_start || new Date(e.created_at).toISOString().slice(0, 10), end: null, meet: e.private_meet || "",
-    title: titleFor({ kind: "private", who: e.learner || e.u_name, program: e.program }), attendees: [e.email], row: e };
+    title: titleFor({ kind: "private", who: e.learner || e.u_name, program: e.program }), attendees: [e.email], row: e, n: e.private_n };
 }
 
-/* Sincroniza una fuente (g = grupo, e = privadas de una matrícula). Devuelve el número de llamadas hechas. */
+/* Sincroniza una fuente (g = grupo, e = privadas de una matrícula). Devuelve el número de llamadas hechas.
+   Un cerrojo por fuente evita que dos guardados seguidos creen la misma serie dos veces. */
 export async function syncSource(env, src, ref, origin, titleFor) {
   if (!(await getS(env, "google_token"))) return 0;
+  const lock = `lock:${src}${ref}`;
+  for (let i = 0; ; i++) {
+    await env.DB.prepare(`DELETE FROM settings WHERE key = ? AND CAST(value AS INTEGER) < ?`).bind(lock, Date.now() - 25e3).run();
+    const r = await env.DB.prepare(`INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)`).bind(lock, String(Date.now())).run();
+    if (r.meta.changes) break;
+    if (i >= 20) throw new Error("sync_busy");
+    await new Promise((res) => setTimeout(res, 1000));
+  }
+  try { return await syncSourceLocked(env, src, ref, origin, titleFor); }
+  finally { await env.DB.prepare(`DELETE FROM settings WHERE key = ?`).bind(lock).run(); }
+}
+async function syncSourceLocked(env, src, ref, origin, titleFor) {
   const want = await describeSource(env, src, ref, origin, titleFor);
   const { results: have } = await env.DB.prepare(`SELECT * FROM gcal_events WHERE src = ? AND ref_id = ?`).bind(src, ref).all();
   const today = todayMadrid();
@@ -158,6 +171,23 @@ export async function syncSource(env, src, ref, origin, titleFor) {
   const description = (meet) => [meet ? `Google Meet: ${meet}` : "", `Área de alumnos / Student area: ${origin}/portal/`].filter(Boolean).join("\n");
   const structure = (s) => JSON.stringify({ d: s.d, t: s.t, m: s.m, end: want?.end || null, start: want?.start || null });
   const wantSlots = new Map((want ? want.slots : []).map((s) => [`${s.d}-${s.t}`, s]));
+  // Privadas: fechas que sobran del pack mensual (p. ej. la 5.ª semana), excluidas de la serie durante 2 años
+  const exdates = new Map();
+  if (want && src === "e" && want.n) {
+    const fromM = from.slice(0, 8) + "01", to = addDays(today, 730);
+    const all = expand({ src, ref, slots: want.slots, start: want.start, end: null, from: fromM, to, changes: null });
+    for (const x of capPerMonth(all, want.n).dropped) {
+      const k = `${isoWeekday(x.orig.slice(0, 10))}-${x.orig.slice(11)}`;
+      if (!exdates.has(k)) exdates.set(k, []);
+      exdates.get(k).push(x.orig.replace(/[-:]/g, "") + "00");
+    }
+  }
+  const recurrence = (key, s, day) => {
+    const r = [`RRULE:FREQ=WEEKLY;BYDAY=${BYDAY[s.d]}${want.end ? `;UNTIL=${compactUtc(madridToUtc(want.end + "T23:59"))}` : ""}`];
+    const ex = (exdates.get(key) || []).filter((x) => x >= day.replace(/-/g, ""));
+    if (ex.length) r.push(`EXDATE;TZID=${TZ}:${ex.join(",")}`);
+    return r;
+  };
   let calls = 0;
 
   // 1) Quitar series que ya no existen o cuyo horario ha cambiado
@@ -181,11 +211,16 @@ export async function syncSource(env, src, ref, origin, titleFor) {
       guestsCanSeeOtherGuests: false, guestsCanInviteOthers: false, guestsCanModify: false
     };
     const h = kept.get(key);
-    const light = JSON.stringify({ title: want.title, meet, attendees: want.attendees });
+    const light = JSON.stringify({ title: want.title, meet, attendees: want.attendees, ex: exdates.get(key) || [] });
     if (h) {
-      if (JSON.parse(h.spec || "{}").light !== light) {
-        await gfetch(env, `/${h.event_id}?sendUpdates=all`, { method: "PATCH", body: JSON.stringify(body) }); calls++;
-        await env.DB.prepare(`UPDATE gcal_events SET spec = ? WHERE src = ? AND ref_id = ? AND slot = ?`).bind(JSON.stringify({ structure: structure(s), light }), src, ref, key).run();
+      const old = JSON.parse(h.spec || "{}");
+      if (old.light !== light) {
+        const oldEx = (() => { try { return JSON.parse(old.light || "{}").ex || []; } catch { return []; } })();
+        const exChanged = JSON.stringify(oldEx) !== JSON.stringify(exdates.get(key) || []);
+        const patch = { ...body };
+        if (exChanged) patch.recurrence = recurrence(key, s, old.day || from);
+        await gfetch(env, `/${h.event_id}?sendUpdates=all`, { method: "PATCH", body: JSON.stringify(patch) }); calls++;
+        await env.DB.prepare(`UPDATE gcal_events SET spec = ? WHERE src = ? AND ref_id = ? AND slot = ?`).bind(JSON.stringify({ structure: structure(s), light, day: old.day }), src, ref, key).run();
       }
       continue;
     }
@@ -195,7 +230,7 @@ export async function syncSource(env, src, ref, origin, titleFor) {
     const ev = {
       id, ...body,
       start: { dateTime: `${day}T${s.t}:00`, timeZone: TZ }, end: { dateTime: `${day}T${addMinutes(s.t, s.m)}:00`, timeZone: TZ },
-      recurrence: [`RRULE:FREQ=WEEKLY;BYDAY=${BYDAY[s.d]}${want.end ? `;UNTIL=${compactUtc(madridToUtc(want.end + "T23:59"))}` : ""}`],
+      recurrence: recurrence(key, s, day),
       reminders: { useDefault: true }
     };
     if (!meet) ev.conferenceData = { createRequest: { requestId: id, conferenceSolutionKey: { type: "hangoutsMeet" } } };
@@ -207,7 +242,7 @@ export async function syncSource(env, src, ref, origin, titleFor) {
       else await env.DB.prepare(`UPDATE enrollments SET private_meet = ? WHERE id = ? AND (private_meet IS NULL OR private_meet = '')`).bind(meet, ref).run();
     }
     await env.DB.prepare(`INSERT INTO gcal_events (src, ref_id, slot, event_id, spec) VALUES (?, ?, ?, ?, ?)`)
-      .bind(src, ref, key, id, JSON.stringify({ structure: structure(s), light: JSON.stringify({ title: want.title, meet, attendees: want.attendees }) })).run();
+      .bind(src, ref, key, id, JSON.stringify({ structure: structure(s), day, light: JSON.stringify({ title: want.title, meet, attendees: want.attendees, ex: exdates.get(key) || [] }) })).run();
     // Volver a aplicar las clases sueltas canceladas o movidas de esta serie
     const { results: ch } = await env.DB.prepare(`SELECT * FROM session_changes WHERE src = ? AND ref_id = ? AND orig >= ?`).bind(src, ref, day).all();
     for (const c of ch) {

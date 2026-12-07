@@ -187,10 +187,10 @@ export const PAGES = {
   contacto:    { es: "contacto",                  en: "contact",                  title: { es: "Reserva y contacto | MINAMI PROJECT", en: "Booking and contact | MINAMI PROJECT" },
                  desc: { es: "Reserva tu plaza en un curso de español o japonés, suma clases privadas o pregúntame lo que necesites. Respuesta en menos de 24 horas.", en: "Book a Spanish or Japanese course, add private classes or ask me anything. Reply within 24 hours." },
                  cta: "masterclass" },
-  "aviso-legal": { es: "aviso-legal", esOnly: true, title: { es: "Aviso legal | MINAMI PROJECT" }, desc: { es: "Aviso legal de MINAMI PROJECT." }, cta: "contacto" },
-  privacidad:  { es: "privacidad", esOnly: true,  title: { es: "Política de privacidad | MINAMI PROJECT" }, desc: { es: "Política de privacidad de MINAMI PROJECT." }, cta: "contacto" },
-  cookies:     { es: "cookies", esOnly: true,     title: { es: "Política de cookies | MINAMI PROJECT" }, desc: { es: "Política de cookies de MINAMI PROJECT." }, cta: "contacto" },
-  condiciones: { es: "condiciones", esOnly: true, title: { es: "Condiciones de contratación | MINAMI PROJECT" }, desc: { es: "Condiciones de contratación de MINAMI PROJECT." }, cta: "contacto" }
+  "aviso-legal": { es: "aviso-legal", en: "legal-notice", title: { es: "Aviso legal | MINAMI PROJECT", en: "Legal notice | MINAMI PROJECT" }, desc: { es: "Aviso legal de MINAMI PROJECT.", en: "MINAMI PROJECT legal notice." }, cta: "contacto" },
+  privacidad:  { es: "privacidad", en: "privacy-policy", title: { es: "Política de privacidad | MINAMI PROJECT", en: "Privacy policy | MINAMI PROJECT" }, desc: { es: "Política de privacidad de MINAMI PROJECT.", en: "MINAMI PROJECT privacy policy." }, cta: "contacto" },
+  cookies:     { es: "cookies", en: "cookie-policy", title: { es: "Política de cookies | MINAMI PROJECT", en: "Cookie policy | MINAMI PROJECT" }, desc: { es: "Política de cookies de MINAMI PROJECT.", en: "MINAMI PROJECT cookie policy." }, cta: "contacto" },
+  condiciones: { es: "condiciones", en: "terms", title: { es: "Condiciones de contratación | MINAMI PROJECT", en: "Terms and conditions | MINAMI PROJECT" }, desc: { es: "Condiciones de contratación de MINAMI PROJECT.", en: "MINAMI PROJECT terms and conditions." }, cta: "contacto" }
 };
 
 /* Botón principal de la cabecera según la página */
@@ -203,6 +203,31 @@ export const CTAS = {
 };
 
 /* URL de una página en un idioma (las legales solo existen en español) */
+/* Página propia de cada curso abierto (para que Google los encuentre por nivel).
+   Al abrir un nivel nuevo, añade aquí su dirección. */
+export const COURSE_SLUGS = {
+  "es-a1a2": { es: "cursos/espanol-a1-a2", en: "courses/spanish-a1-a2" },
+  "es-b11":  { es: "cursos/espanol-b1-1",  en: "courses/spanish-b1-1" },
+  "es-b12":  { es: "cursos/espanol-b1-2",  en: "courses/spanish-b1-2" },
+  "es-b2":   { es: "cursos/espanol-b2",    en: "courses/spanish-b2" },
+  "ja-n5":   { es: "cursos/japones-n5",    en: "courses/japanese-n5" },
+  "ja-n4":   { es: "cursos/japones-n4",    en: "courses/japanese-n4" }
+};
+for (const p of PROGRAMS) {
+  if (p.soon || !COURSE_SLUGS[p.id]) continue;
+  const ja = p.lang === "ja", price = CONFIG.prices[p.price];
+  PAGES["curso-" + p.id] = {
+    ...COURSE_SLUGS[p.id], course: p.id, cta: "book",
+    title: ja
+      ? { es: `Curso de japonés ${p.level} online desde cero · ${p.name} | MINAMI PROJECT`, en: `Online Japanese course ${p.level} from zero · ${p.name} | MINAMI PROJECT` }
+      : { es: `Curso de español ${p.level} online · ${p.name} | MINAMI PROJECT`, en: `Online Spanish course ${p.level} · ${p.name} | MINAMI PROJECT` },
+    desc: {
+      es: `${p.for.es} Grupos de hasta 6, online y en directo, con tutorías y corrección de tareas. ${price} €/mes.`,
+      en: `${p.for.en} Groups of up to 6, online and live, with tutorials and homework correction. €${price}/month.`
+    }
+  };
+}
+
 export function pageUrl(key, lang) {
   const p = PAGES[key];
   if (!p) return `/${lang}/`;

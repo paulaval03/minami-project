@@ -49,8 +49,8 @@ Cada cambio que subas a GitHub se publica solo.
 
 ## Pendiente (no bloquea publicar)
 
-- Páginas propias por curso (`/es/precios/espanol-a1-a2/`…) para SEO por nivel.
-- Traducir al inglés las páginas legales (ahora el pie en inglés enlaza a la versión en español).
+- Páginas propias por curso: se generan solas desde `PROGRAMS` (direcciones en `COURSE_SLUGS`).
+- Páginas legales: en español (`<página>.html`) y en inglés (`<página>.en.html`).
 - `docs/guia-interna-prototipo.html`: la guía del prototipo, solo como referencia; no se publica.
 
 ## Área de alumnos
