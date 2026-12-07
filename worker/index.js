@@ -332,10 +332,14 @@ async function stripeWebhook(req, env, url, ctx) {
     const was = ev.data?.previous_attributes || {};
     const enr = await env.DB.prepare(`SELECT u.name, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.stripe_sub = ?`).bind(o.id).first();
     const end = o.cancel_at || o.current_period_end || o.items?.data?.[0]?.current_period_end;
-    if (enr && o.cancel_at_period_end && was.cancel_at_period_end === false) {
+    // Según la versión de la API, la baja llega como cancel_at_period_end o como cancel_at
+    const nowCancelling = !!(o.cancel_at_period_end || o.cancel_at);
+    const wasCancelling = ("cancel_at_period_end" in was ? was.cancel_at_period_end : o.cancel_at_period_end) || ("cancel_at" in was ? !!was.cancel_at : !!o.cancel_at);
+    const changed = "cancel_at_period_end" in was || "cancel_at" in was;
+    if (enr && changed && nowCancelling && !wasCancelling) {
       later(notifyTeacher(env, `Baja solicitada: ${enr.name}`, [`${enr.name} (${enr.email}) ha cancelado su suscripción.`, `Sigue teniendo acceso hasta el ${fmtDay(end)}; ese día su cuenta se desactiva sola.`], url.origin));
     }
-    if (enr && o.cancel_at_period_end === false && was.cancel_at_period_end === true) {
+    if (enr && changed && !nowCancelling && wasCancelling) {
       later(notifyTeacher(env, `Baja anulada: ${enr.name}`, [`${enr.name} (${enr.email}) ha anulado la cancelación. Su suscripción sigue activa.`], url.origin));
     }
     return json({ ok: true });
