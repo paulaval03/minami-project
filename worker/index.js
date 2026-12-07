@@ -391,6 +391,21 @@ async function verifyStripe(req, secret) {
   try { return JSON.parse(raw); } catch { return null; }
 }
 const fmtDay = (sec) => sec ? new Date(sec * 1000).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Madrid" }) : "";
+// Qué tiene una suscripción según los IDs de precio (CONFIG.stripePrices)
+function comboFromItems(items) {
+  if (!Array.isArray(items) || !items.length) return null;
+  let program = null, n = 0;
+  for (const it of items) {
+    const m = CONFIG.stripePrices?.[it.price?.id];
+    if (!m) return null;
+    if (m.program) { if (program) return null; program = m.program; }
+    if (m.pack) n += m.pack;
+  }
+  if (![0, 4, 8].includes(n)) return null;
+  if (!program && !n) return null;
+  if (program && program.startsWith("ja-") && n) return null;
+  return { program: program || "private", n };
+}
 const comboText = (program, n) => program === "private" ? `${n} clases privadas/mes` : `${PROGRAMS.find((p) => p.id === program)?.level || program}${n ? ` + ${n} privadas/mes` : ""}`;
 
 async function stripeWebhook(req, env, url, ctx) {
@@ -441,6 +456,32 @@ async function stripeWebhook(req, env, url, ctx) {
 
   if (ev.type === "customer.subscription.updated") {
     const was = ev.data?.previous_attributes || {};
+    // Cambio de plan hecho en Stripe (curso distinto, añadir o quitar privadas)
+    if (was.items) {
+      const now_ = comboFromItems(o.items?.data);
+      const before = comboFromItems(was.items?.data);
+      const enr = await env.DB.prepare(`SELECT e.*, u.name, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.stripe_sub = ?`).bind(o.id).first();
+      if (enr && now_ && (now_.program !== enr.program || now_.n !== enr.private_n)) {
+        const grp = enr.group_id ? await env.DB.prepare(`SELECT program FROM groups_ WHERE id = ?`).bind(enr.group_id).first() : null;
+        const keepGroup = now_.program !== "private" && grp && grp.program === now_.program;
+        await env.DB.prepare(`UPDATE enrollments SET program = ?, private_n = ?, group_id = ?, private_slots = CASE WHEN ? = 0 THEN '[]' ELSE private_slots END WHERE id = ?`)
+          .bind(now_.program, now_.n, keepGroup ? enr.group_id : null, now_.n, enr.id).run();
+        gsync(ctx, env, url, [{ src: "e", ref: enr.id }, enr.group_id ? { src: "g", ref: enr.group_id } : null]);
+        const todo = [];
+        if (!keepGroup && now_.program !== "private") todo.push("asignarle grupo del curso nuevo");
+        if (now_.n && !enr.private_n) todo.push("ponerle el horario de las privadas");
+        later(notifyTeacher(env, `Cambio de plan: ${enr.name}`, [
+          `La suscripción de ${enr.name} (${enr.email}) ha cambiado en Stripe.`,
+          `Antes: ${comboText(enr.program, enr.private_n)}. Ahora: ${comboText(now_.program, now_.n)}. Ya está actualizado en su ficha.`,
+          todo.length ? `Falta ${todo.join(" y ")}.` : "No hace falta hacer nada más."
+        ], url.origin));
+      } else if (!enr || !now_) {
+        later(notifyTeacher(env, "Cambio de suscripción por revisar", [
+          `Una suscripción ha cambiado en Stripe (${o.id})${enr ? ` de ${enr.name}` : ""}, pero no he podido saber qué tiene ahora.`,
+          "Revísalo en Stripe y actualiza su ficha a mano. Si has creado un precio nuevo en Stripe, hay que añadir su ID a la web."
+        ], url.origin));
+      }
+    }
     const enr = await env.DB.prepare(`SELECT u.name, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.stripe_sub = ?`).bind(o.id).first();
     const end = o.cancel_at || o.current_period_end || o.items?.data?.[0]?.current_period_end;
     // Según la versión de la API, la baja llega como cancel_at_period_end o como cancel_at

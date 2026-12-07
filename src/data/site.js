@@ -33,6 +33,17 @@ export const CONFIG = {
      Vacío = el área de alumnos no muestra el botón de suscripción y facturas. */
   stripePortal: "https://billing.stripe.com/p/login/dRmfZj78g2CFfZT63sd7q00",
 
+  /* IDs de precio de Stripe (Catálogo de productos → producto → precio).
+     Sirven para que, si se cambia una suscripción en Stripe, el panel se actualice solo.
+     Si creas un precio nuevo en Stripe, añade aquí su ID. */
+  stripePrices: {
+    "price_1Uk3R9RtHr3JHqFnKpVyqlZp": { program: "es-a1a2" },
+    "price_1Uk3TCRtHr3JHqFnyPrIjJEs": { program: "es-b11" },
+    "price_1Uk3ThRtHr3JHqFnydbrB8Hv": { program: "ja-n5" },
+    "price_1Uk3UVRtHr3JHqFnxXURaSfU": { pack: 4 },
+    "price_1Uk3UyRtHr3JHqFnKzzukUZQ": { pack: 8 }
+  },
+
   /* Stripe Payment Links: un enlace por combinación.
      Clave = "<curso>:<clases privadas>". Vacío = el pago aún no está conectado. */
   paymentLinks: {
