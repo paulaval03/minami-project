@@ -28,7 +28,11 @@
     bad_key: "La clave de configuración no es correcta.", setup_disabled: "Falta la variable SETUP_KEY en Cloudflare.", bad_credentials: "Email o contraseña incorrectos.",
     too_many_attempts: "Demasiados intentos. Espera 15 minutos."
   };
-  const errText = (e) => ERR[e.code] || "Algo ha fallado. Inténtalo de nuevo.";
+  const errText = (e) => {
+    // La sesión ya no es de la profesora (p. ej. se ha activado una cuenta de alumno en este navegador): volver a entrar
+    if (e.code === "forbidden" || e.code === "unauthorized") { setTimeout(() => location.reload(), 2500); return "Tu sesión de profesora se ha cerrado en este navegador (probablemente has entrado como alumno). Vuelve a entrar…"; }
+    return ERR[e.code] || `Algo ha fallado. Inténtalo de nuevo. (${e.code || e.message || "sin código"}${e.status ? ", " + e.status : ""})`;
+  };
   const targetText = (x) => x.user_id ? `Solo ${esc(studentName(x.user_id))}` : `${esc(programLabel(x.program, "es"))}${x.group_id ? ` · ${esc(groupName(x.group_id))}` : " · todos los grupos"}`;
 
   /* ---------- Acceso ---------- */
