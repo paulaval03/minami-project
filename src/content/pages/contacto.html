@@ -1,0 +1,64 @@
+  <div class="wrap page-hero">
+    <div>
+      <h1><span class="es">Reserva tu plaza o cuéntame qué buscas.</span><span class="en">Book your place or tell me what you're after.</span></h1>
+      <p class="lead"><span class="es">Elige tu curso y, si es de español, suma clases privadas. Todo va en una sola suscripción mensual.</span><span class="en">Choose your course and, if it's Spanish, add private classes. It all goes on one monthly subscription.</span></p>
+    </div>
+  </div>
+  <section class="sec" style="padding-top:0">
+    <div class="wrap contact">
+      <div>
+        <form class="form" id="contactForm" novalidate>
+          <div><label for="f-name"><span class="es">Nombre</span><span class="en">Name</span></label><input id="f-name" name="name" required autocomplete="name"></div>
+          <div><label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email"></div>
+          <div class="full">
+            <span class="lbl" id="l-lang"><span class="es">Quiero aprender</span><span class="en">I want to learn</span></span>
+            <div class="radio-row" role="radiogroup" aria-labelledby="l-lang">
+              <label><input type="radio" name="lang" value="es" required> <span class="es">Español</span><span class="en">Spanish</span></label>
+              <label><input type="radio" name="lang" value="ja"> <span class="es">Japonés</span><span class="en">Japanese</span></label>
+            </div>
+          </div>
+          <div><label for="f-intent"><span class="es">Quiero</span><span class="en">I want to</span></label>
+            <select id="f-intent" name="intent">
+              <option value="book" data-es="Reservar plaza" data-en="Book a place"></option>
+              <option value="waitlist" data-es="Apuntarme a una lista de espera" data-en="Join a waiting list"></option>
+              <option value="call" data-es="Pedir una llamada de nivel de 15 min" data-en="Ask for a 15-min level call"></option>
+              <option value="question" data-es="Hacer una pregunta" data-en="Ask a question"></option>
+            </select>
+          </div>
+          <div><label for="f-program"><span class="es">Curso o clases</span><span class="en">Course or classes</span></label><select id="f-program" name="program"></select></div>
+          <div class="full" id="addonRow" hidden><label for="f-addon"><span class="es">Clases privadas de español</span><span class="en">Private Spanish classes</span></label><select id="f-addon" name="addon"></select></div>
+          <div class="full summary" id="f-summary" hidden aria-live="polite"></div>
+          <div class="full">
+            <span class="lbl" id="l-who"><span class="es">¿Para quién es?</span><span class="en">Who is it for?</span></span>
+            <div class="radio-row" role="radiogroup" aria-labelledby="l-who">
+              <label><input type="radio" name="who" value="me" checked> <span class="es">Para mí</span><span class="en">For me</span></label>
+              <label><input type="radio" name="who" value="child"> <span class="es">Para mi hijo o hija</span><span class="en">For my child</span></label>
+            </div>
+          </div>
+          <div class="full note" id="minorNote" hidden>
+            <span class="es">Si el alumno es menor, rellena el formulario como madre, padre o tutor e indica su edad en el mensaje.</span><span class="en">If the student is a minor, please fill in this form as their parent or guardian and include their age in the message.</span>
+            <span class="ph">[REVISAR TEXTO LEGAL PARA MENORES]</span>
+          </div>
+          <div class="full"><label for="f-msg"><span class="es">¿Qué te gustaría conseguir?</span><span class="en">What would you like to achieve?</span></label><textarea id="f-msg" name="message" data-ph-es="Por ejemplo: me mudo a Málaga en marzo y quiero poder hacer mis gestiones en español." data-ph-en="For example: I'm moving to Málaga in March and want to handle my paperwork in Spanish."></textarea></div>
+          <div class="full"><label class="check"><input type="checkbox" name="privacy" required> <span><span class="es">He leído y acepto la</span><span class="en">I have read and accept the</span> <a href="#/privacidad"><span class="es">política de privacidad</span><span class="en">privacy policy</span></a></span></label></div>
+          <p class="full small" id="formError" role="alert" style="color:var(--accent);margin:0"></p>
+          <div class="full"><button class="btn btn-ink" type="submit" id="f-submit"></button></div>
+        </form>
+        <div class="ok" id="formOk" role="status">
+          <h3><span class="es">Solicitud enviada.</span><span class="en">Request sent.</span></h3>
+          <p><span class="es">Te respondo personalmente en menos de 24 horas.</span><span class="en">I reply personally within 24 hours.</span></p>
+        </div>
+      </div>
+      <aside class="side">
+        <dl>
+          <dt>Email</dt><dd><span class="ph">[EMAIL]</span></dd>
+          <dt>WhatsApp</dt><dd><span class="ph">[SI SE DECIDE USAR]</span></dd>
+          <dt><span class="es">Respuesta</span><span class="en">Reply</span></dt><dd><span class="es">En menos de 24 horas</span><span class="en">Within 24 hours</span></dd>
+          <dt><span class="es">Llamada de nivel</span><span class="en">Level call</span></dt><dd><span class="es">15 min, gratuita: confirmamos tu nivel y tu grupo</span><span class="en">15 min, free: we confirm your level and group</span></dd>
+          <dt><span class="es">Reservar directamente</span><span class="en">Book directly</span></dt><dd><span class="ph">[CALENDARIO — p. ej. Cal.com]</span></dd>
+          <dt><span class="es">Horario de clases</span><span class="en">Class times</span></dt><dd><span class="ph">[FRANJAS Y ZONA HORARIA]</span></dd>
+        </dl>
+        <p class="small muted" style="margin-top:1.5rem"><span class="es">¿No sabes qué programa elegir?</span><span class="en">Not sure which programme?</span> <button type="button" class="back" style="margin:0;padding:0" data-finder><span class="es">Encuentra tu nivel</span><span class="en">Find your level</span></button></p>
+      </aside>
+    </div>
+  </section>

@@ -1,0 +1,260 @@
+/* MINAMI PROJECT — interactividad del navegador.
+   Precios, cursos y enlaces de pago llegan desde src/data/site.js (bloque #site-data). */
+(function () {
+  "use strict";
+  var D = JSON.parse(document.getElementById("site-data").textContent);
+  var ES = D.lang === "es";
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  var eur = function (n) { return ES ? n + " €" : "€" + n; };
+  var perMonth = function (n) { return eur(n) + D.labels.perMonth; };
+  var prog = function (id) { return D.programs.filter(function (p) { return p.id === id; })[0]; };
+  var isActive = function (id) { var p = prog(id); return !!p && !p.soon; };
+  var priceOf = function (id) { var p = prog(id); return p ? D.prices[p.price] : 0; };
+  var addonPrice = function (a) { return a === "4" ? D.prices.priv4 : a === "8" ? D.prices.priv8 : 0; };
+  var contactUrl = function (q) { return D.contactUrl + "?" + new URLSearchParams(q).toString(); };
+  try { localStorage.setItem("minami-lang", D.lang); } catch (e) {}
+
+  /* ---------- Cabecera y menú ---------- */
+  var burger = $("#burger"), nav = $("#nav");
+  if (burger) burger.addEventListener("click", function () {
+    var o = !nav.classList.contains("open");
+    nav.classList.toggle("open", o); burger.setAttribute("aria-expanded", String(o));
+  });
+  addEventListener("scroll", function () { $("#hdr").classList.toggle("scrolled", scrollY > 8); }, { passive: true });
+
+  /* ---------- Filtros de la página de precios ---------- */
+  function setFilter(f) {
+    $$("[data-f]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.f === f)); });
+    $$("[data-group]").forEach(function (g) { g.hidden = !(f === "all" || g.dataset.group === f); });
+  }
+  $$("[data-f]").forEach(function (b) { b.addEventListener("click", function () { setFilter(b.dataset.f); }); });
+  var qf = new URLSearchParams(location.search).get("f");
+  if (qf && $("[data-f='" + qf + "']")) setFilter(qf);
+
+  /* ---------- Fichas: sumar clases privadas al curso ---------- */
+  document.addEventListener("change", function (e) {
+    var r = e.target.closest && e.target.closest(".addon input");
+    if (!r) return;
+    var card = r.closest("[data-course]");
+    var total = Number(card.dataset.base) + addonPrice(r.value);
+    $("[data-total]", card).textContent = perMonth(total);
+    $("[data-buy]", card).href = contactUrl({ lang: "es", program: card.dataset.course, addon: r.value, intent: "book" });
+  });
+
+  /* ---------- Masterclass ---------- */
+  var mSel = $("#m-session"), mcForm = $("#mcForm");
+  document.addEventListener("click", function (e) {
+    var mc = e.target.closest && e.target.closest("[data-mc]");
+    if (!mc || !mSel) return;
+    mSel.value = mc.dataset.mc;
+    $("#mcOk").classList.remove("show"); mcForm.hidden = false;
+    $("#mcFormTitle").scrollIntoView({ behavior: "smooth", block: "start" });
+    setTimeout(function () { $("#m-name").focus({ preventScroll: true }); }, 400);
+  });
+
+  /* ---------- Envío de formularios (Formspree / Tally) ---------- */
+  function send(endpoint, data) {
+    if (!endpoint) return Promise.resolve({ test: true });
+    return fetch(endpoint, { method: "POST", headers: { Accept: "application/json" }, body: data })
+      .then(function (r) { if (!r.ok) throw new Error("send"); return {}; });
+  }
+  function validEmail(f) { return f.email.value && f.email.validity.valid; }
+
+  if (mcForm) mcForm.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var err = $("#mcError");
+    if (!mcForm.name.value.trim()) { err.textContent = ES ? "Escribe tu nombre." : "Enter your name."; mcForm.name.focus(); return; }
+    if (!validEmail(mcForm)) { err.textContent = ES ? "Escribe un email válido, por ejemplo nombre@correo.com." : "Enter a valid email, e.g. name@mail.com."; mcForm.email.focus(); return; }
+    if (!mcForm.privacy.checked) { err.textContent = ES ? "Acepta la política de privacidad para continuar." : "Accept the privacy policy to continue."; return; }
+    err.textContent = "";
+    var fd = new FormData(mcForm); fd.append("lang", D.lang); fd.append("form", "masterclass");
+    send(D.forms.masterclass, fd).then(function () {
+      mcForm.hidden = true; var ok = $("#mcOk"); ok.classList.add("show"); ok.setAttribute("tabindex", "-1"); ok.focus();
+    }).catch(function () { err.textContent = ES ? "No se ha podido enviar. Inténtalo de nuevo en un momento." : "It couldn't be sent. Please try again in a moment."; });
+  });
+
+  $$("[data-mini]").forEach(function (f) {
+    f.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var fd = new FormData(f); fd.append("lang", D.lang); fd.append("form", "newsletter");
+      send(D.forms.newsletter, fd).then(function () { f.hidden = true; f.nextElementSibling.hidden = false; });
+    });
+  });
+
+  /* ---------- Formulario de reserva y contacto ---------- */
+  var form = $("#contactForm");
+  function formLang() { var r = form && form.querySelector('input[name="lang"]:checked'); return r ? r.value : ""; }
+  function fillProgramSelect() {
+    var sel = $("#f-program"), cur = sel.value, lang = formLang();
+    var html = '<option value="">' + (ES ? "No lo sé todavía" : "Not sure yet") + "</option>";
+    D.programs.forEach(function (p) {
+      if (p.soon || (lang && p.lang !== lang)) return; // «Próximamente» nunca se puede elegir
+      html += '<option value="' + p.id + '">' + (ES ? "Curso " : "Course ") + esc(p.level) + " · " + esc(p.name) + " — " + esc(perMonth(D.prices[p.price])) + "</option>";
+    });
+    if (!lang || lang === "es") html += '<option value="private">' + (ES ? "Solo clases privadas de español" : "Private Spanish classes only") + "</option>";
+    sel.innerHTML = html;
+    if (Array.prototype.some.call(sel.options, function (o) { return o.value === cur; })) sel.value = cur;
+    var ad = $("#f-addon"), acur = ad.value || "0";
+    ad.innerHTML = '<option value="0">' + (ES ? "Sin clases privadas" : "No private classes") + '</option><option value="4">' + esc(D.labels.addon4) + '</option><option value="8">' + esc(D.labels.addon8) + "</option>";
+    ad.value = acur;
+    updateForm();
+  }
+  function updateForm() {
+    var lang = formLang(), p = $("#f-program").value, ad = $("#f-addon"), intent = $("#f-intent").value;
+    var pr = prog(p);
+    var showAddon = lang === "es" && intent === "book" && (p === "private" || (pr && pr.lang === "es"));
+    $("#addonRow").hidden = !showAddon;
+    if (!showAddon) ad.value = "0";
+    ad.querySelector('option[value="0"]').disabled = p === "private";
+    if (p === "private" && ad.value === "0") ad.value = "4";
+    var lines = [];
+    if (intent === "book" && p) {
+      if (p !== "private" && pr) lines.push([(ES ? "Curso " : "Course ") + pr.level, D.prices[pr.price]]);
+      if (ad.value === "4") lines.push([ES ? "4 clases privadas de español" : "4 private Spanish classes", D.prices.priv4]);
+      if (ad.value === "8") lines.push([ES ? "8 clases privadas de español" : "8 private Spanish classes", D.prices.priv8]);
+    }
+    var sum = $("#f-summary");
+    if (lines.length) {
+      var total = lines.reduce(function (a, l) { return a + l[1]; }, 0);
+      sum.innerHTML = '<p class="lbl">' + (ES ? "Tu suscripción mensual" : "Your monthly subscription") + "</p><ul>" +
+        lines.map(function (l) { return "<li><span>" + esc(l[0]) + "</span><span>" + esc(perMonth(l[1])) + "</span></li>"; }).join("") +
+        '</ul><p class="sum-total"><span>Total</span><span>' + esc(perMonth(total)) + '</span></p><p class="small muted">' +
+        (ES ? "Un solo cargo al mes, sin permanencia. El pago se hace en la página segura de Stripe." : "One monthly charge, no lock-in. Payment is made on Stripe's secure page.") + "</p>";
+      sum.hidden = false;
+    } else { sum.hidden = true; sum.innerHTML = ""; }
+    $("#f-submit").textContent = intent === "book" && p ? (ES ? "Reservar y continuar al pago" : "Book and continue to payment") : (ES ? "Enviar mi solicitud" : "Send my request");
+  }
+  function toggleMinor() {
+    var r = form.querySelector('input[name="who"]:checked');
+    $("#minorNote").hidden = !r || r.value !== "child";
+  }
+  if (form) {
+    var q = new URLSearchParams(location.search);
+    if (q.get("lang")) { var rl = form.querySelector('input[name="lang"][value="' + q.get("lang") + '"]'); if (rl) rl.checked = true; }
+    $("#f-intent").value = ["book", "waitlist", "call", "question"].indexOf(q.get("intent")) > -1 ? q.get("intent") : (q.get("program") ? "book" : "question");
+    fillProgramSelect();
+    var qp = q.get("program");
+    if (qp && (qp === "private" || isActive(qp))) $("#f-program").value = qp;
+    if (q.get("addon") && formLang() === "es") $("#f-addon").value = q.get("addon");
+    if (q.get("who")) { var rw = form.querySelector('input[name="who"][value="' + q.get("who") + '"]'); if (rw) rw.checked = true; }
+    if (q.get("waitlist")) form.message.value = ES ? "Avísame cuando abra el curso " + q.get("waitlist") + "." : "Let me know when the " + q.get("waitlist") + " course opens.";
+    toggleMinor(); updateForm();
+
+    form.addEventListener("change", function (e) {
+      if (e.target.name === "lang") fillProgramSelect();
+      if (e.target.name === "who") toggleMinor();
+      if (["program", "addon", "intent"].indexOf(e.target.name) > -1) updateForm();
+    });
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var err = $("#formError");
+      if (!form.name.value.trim()) { err.textContent = ES ? "Escribe tu nombre." : "Enter your name."; form.name.focus(); return; }
+      if (!validEmail(form)) { err.textContent = ES ? "Escribe un email válido, por ejemplo nombre@correo.com." : "Enter a valid email, e.g. name@mail.com."; form.email.focus(); return; }
+      if (!formLang()) { err.textContent = ES ? "Elige qué idioma quieres aprender." : "Choose which language you want to learn."; return; }
+      var p = form.program.value, a = form.addon.value, intent = form.intent.value;
+      if (p && p !== "private" && !isActive(p)) { err.textContent = ES ? "Ese nivel aún no está abierto." : "That level isn't open yet."; return; }
+      if (formLang() !== "es" && (p === "private" || a !== "0")) { err.textContent = ES ? "Las clases privadas son solo de español." : "Private classes are Spanish only."; return; }
+      if (!form.privacy.checked) { err.textContent = ES ? "Acepta la política de privacidad para enviar la solicitud." : "Accept the privacy policy to send your request."; return; }
+      err.textContent = "";
+      var fd = new FormData(form); fd.append("site_lang", D.lang); fd.append("form", "contacto");
+      var key = p + ":" + (p === "private" ? a : a || "0");
+      var link = intent === "book" && p ? D.paymentLinks[key] : "";
+      send(D.forms.contact, fd).then(function () {
+        if (link) {
+          // Stripe Payment Link: una sola suscripción con el curso y, si las hay, las clases privadas
+          location.href = link + (link.indexOf("?") > -1 ? "&" : "?") + "prefilled_email=" + encodeURIComponent(form.email.value);
+          return;
+        }
+        form.hidden = true;
+        var ok = $("#formOk"); ok.classList.add("show"); ok.setAttribute("tabindex", "-1"); ok.focus();
+      }).catch(function () { err.textContent = ES ? "No se ha podido enviar. Inténtalo de nuevo en un momento." : "It couldn't be sent. Please try again in a moment."; });
+    });
+  }
+
+  /* ---------- Orientador de nivel ---------- */
+  var finder = $("#finder"), F = { step: 0, lang: null, prog: null, addon: "0", who: null };
+  function opt(v, title, desc) { return '<button type="button" class="opt" data-v="' + v + '"><b>' + esc(title) + "</b>" + (desc ? esc(desc) : "") + "</button>"; }
+  function nextAfterWho() { return F.lang === "es" && isActive(F.prog) ? 3 : 4; }
+  function back() { return '<button type="button" class="back" data-back>' + (ES ? "Volver" : "Back") + "</button>"; }
+  function draw() {
+    var h = "";
+    $("#finderBar").style.width = (Math.min(F.step, 4) / 4 * 100) + "%";
+    if (F.step === 0) {
+      h = '<h2 id="finderTitle" style="font-size:1.8rem">' + (ES ? "¿Qué quieres aprender?" : "What do you want to learn?") + '</h2><div class="opts">' +
+        opt("es", ES ? "Español" : "Spanish", ES ? "Para hablar, vivir o trabajar en español" : "To speak, live or work in Spanish") +
+        opt("ja", ES ? "Japonés" : "Japanese", ES ? "Desde cero" : "From zero") + "</div>";
+    } else if (F.step === 1) {
+      var o = F.lang === "es"
+        ? [["es-a1a2", ES ? "Empiezo desde cero o casi" : "I'm starting from zero, or nearly", ES ? "Me cuesta pedir un café o presentarme" : "Ordering a coffee or introducing myself is hard"],
+           ["es-b11", ES ? "Entiendo bastante, pero me bloqueo al hablar" : "I understand a lot but freeze when speaking", ES ? "Traduzco mentalmente y me pierdo si hablan rápido" : "I translate in my head and get lost when people speak fast"],
+           ["private", ES ? "Ya me defiendo bien o tengo un objetivo concreto" : "I already get by well, or I have a specific goal", ES ? "Nivel B1.2 o superior, un examen, el trabajo…" : "B1.2 or above, an exam, work…"]]
+        : [["ja-n5", ES ? "Nunca he estudiado japonés" : "I've never studied Japanese", ES ? "O todavía no leo hiragana con soltura" : "Or I can't read hiragana comfortably yet"],
+           ["ja-n4", ES ? "Leo kana y conozco lo básico" : "I read kana and know the basics", ES ? "He estudiado N5 o algo equivalente" : "I've done N5 or similar"]];
+      h = '<h2 id="finderTitle" style="font-size:1.8rem">' + (ES ? "¿Qué frase te describe mejor?" : "Which sentence describes you best?") + '</h2><div class="opts">' +
+        o.map(function (x) { return opt(x[0], x[1], x[2]); }).join("") + "</div>" + back();
+    } else if (F.step === 2) {
+      h = '<h2 id="finderTitle" style="font-size:1.8rem">' + (ES ? "¿Para quién es?" : "Who is it for?") + '</h2><div class="opts">' +
+        opt("me", ES ? "Para mí" : "For me") + opt("child", ES ? "Para mi hijo o hija" : "For my child") + "</div>" + back();
+    } else if (F.step === 3) {
+      h = '<h2 id="finderTitle" style="font-size:1.8rem">' + (ES ? "¿Quieres sumar clases privadas al curso?" : "Would you like to add private classes?") + '</h2><div class="opts">' +
+        opt("0", ES ? "Solo el curso" : "Course only", ES ? "Grupo, conversación semanal y tutorías" : "Group, weekly conversation and tutorials") +
+        opt("4", D.labels.addon4) + opt("8", D.labels.addon8) + "</div>" + back();
+    } else {
+      var lv, name, desc, price, cta, q, soon = false;
+      if (F.prog === "private") {
+        lv = "A1–C2"; name = ES ? "Clases privadas de español" : "Private Spanish classes";
+        desc = ES ? "Temario 100 % personalizado según tus objetivos. Cualquier nivel." : "A fully personalised syllabus built around your goals. Any level.";
+        price = D.labels.priv4 + (ES ? " · 4 clases — " : " · 4 classes — ") + D.labels.priv8 + (ES ? " · 8 clases" : " · 8 classes");
+        cta = ES ? "Reserva tus clases" : "Book your classes";
+        q = { lang: "es", program: "private", addon: "4", intent: "book", who: F.who };
+      } else {
+        var p = prog(F.prog); lv = p.level; name = p.name; desc = p.for; soon = p.soon;
+        if (soon) {
+          cta = ES ? "Avísame cuando abra" : "Tell me when it opens";
+          q = { lang: F.lang, intent: "waitlist", waitlist: p.level, who: F.who };
+        } else {
+          price = perMonth(priceOf(p.id) + addonPrice(F.addon)) + (F.addon !== "0" ? (ES ? " (curso + " + F.addon + " clases privadas)" : " (course + " + F.addon + " private classes)") : "");
+          cta = ES ? "Reserva tu plaza" : "Book your place";
+          q = { lang: F.lang, program: p.id, addon: F.addon, intent: "book", who: F.who };
+        }
+      }
+      h = '<div class="result"><p class="muted" style="margin:0 0 .5rem">' + (ES ? "Tu punto de partida" : "Your starting point") + '</p><span class="lv">' + esc(lv) + "</span>" +
+        (soon ? ' <span class="badge">' + esc(D.labels.soon) + "</span>" : "") +
+        '<h2 id="finderTitle" style="font-size:1.6rem;margin:.4rem 0">' + esc(name) + "</h2><p>" + esc(desc) + "</p>" +
+        (soon ? "<p>" + (ES ? "Este curso aún no está abierto. Te aviso en cuanto abra." : "This course isn't open yet. I'll let you know as soon as it opens.") + "</p>"
+              : '<p class="price" style="font-family:var(--serif);font-weight:600">' + esc(price) + "</p>") +
+        '<p class="small muted">' + (ES ? "Es una orientación. Confirmamos tu nivel en la masterclass o en una llamada de 15 minutos." : "This is a guide. We confirm your level in the masterclass or on a 15-minute call.") + "</p>" +
+        '<div class="btn-row"><a class="btn btn-ink" href="' + esc(contactUrl(q)) + '">' + esc(cta) + "</a>" +
+        '<a class="btn" href="' + esc(contactUrl({ lang: F.lang, intent: "call", who: F.who })) + '">' + (ES ? "Pide una llamada de nivel (15 min)" : "Ask for a level call (15 min)") + "</a></div>" +
+        '<button type="button" class="back" data-restart>' + (ES ? "Empezar de nuevo" : "Start again") + "</button></div>";
+    }
+    var body = $("#finderBody"); body.innerHTML = h;
+    var first = body.querySelector(".opt, .btn-ink"); if (first) first.focus({ preventScroll: true });
+  }
+  function openFinder(lang) {
+    F = { step: lang ? 1 : 0, lang: lang, prog: null, addon: "0", who: null };
+    draw();
+    if (typeof finder.showModal === "function") finder.showModal(); else finder.setAttribute("open", "");
+  }
+  document.addEventListener("click", function (e) {
+    var fb = e.target.closest && e.target.closest("[data-finder]");
+    if (fb) { e.preventDefault(); openFinder(fb.dataset.finder || null); }
+  });
+  $("#finderClose").addEventListener("click", function () { finder.close(); });
+  finder.addEventListener("click", function (e) { if (e.target === finder) finder.close(); });
+  $("#finderBody").addEventListener("click", function (e) {
+    var o = e.target.closest(".opt");
+    if (o) {
+      var v = o.dataset.v;
+      if (F.step === 0) { F.lang = v; F.step = 1; }
+      else if (F.step === 1) { F.prog = v; F.step = 2; }
+      else if (F.step === 2) { F.who = v; F.step = nextAfterWho(); }
+      else if (F.step === 3) { F.addon = v; F.step = 4; }
+      return draw();
+    }
+    if (e.target.closest("[data-back]")) { F.step = F.step === 4 && nextAfterWho() === 4 ? 2 : Math.max(0, F.step - 1); return draw(); }
+    if (e.target.closest("[data-restart]")) { F.step = 0; return draw(); }
+  });
+})();
