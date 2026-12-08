@@ -2,7 +2,7 @@
 import "../styles/global.css";
 import { CONFIG, PROGRAMS, INCLUDES } from "../data/site.js";
 
-const { title, script } = Astro.props;
+const { title, script, manifest, appTitle } = Astro.props;
 const data = {
   email: "hola@minami-project.com",
   stripePortal: CONFIG.stripePortal,
@@ -18,7 +18,14 @@ const data = {
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href={manifest}>
+<meta name="theme-color" content="#f1ede5">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content={appTitle}>
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>{title}</title>
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">

@@ -1,0 +1,16 @@
+{
+  "id": "/portal/",
+  "name": "MINAMI PROJECT · Área de alumnos",
+  "short_name": "MINAMI",
+  "description": "Tus clases, tareas, materiales y el chat con tu profesora.",
+  "start_url": "/portal/",
+  "scope": "/portal/",
+  "display": "standalone",
+  "background_color": "#f1ede5",
+  "theme_color": "#f1ede5",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -339,7 +339,7 @@
           ${cur ? `
             <header style="padding:.8rem 1rem;border-bottom:1px solid var(--line)"><button type="button" class="chat-x mob-only" data-conv-back aria-label="Volver">←</button><strong>${esc(cur.learner || cur.name)}</strong></header>
             <div class="chat-list" id="convList"></div>
-            <form class="chat-form" id="convForm"><textarea id="convInput" rows="2" placeholder="Escribe una respuesta…"></textarea><button class="btn btn-ink p-small" type="submit">Enviar</button></form>`
+            <form class="chat-form" id="convForm">${MP.chatAttach("Adjuntar archivo o foto")}<textarea id="convInput" rows="2" placeholder="Escribe una respuesta…"></textarea><button class="btn btn-ink p-small" type="submit">Enviar</button></form>`
           : `<p class="muted" style="margin:auto;padding:2rem">Elige una conversación.</p>`}
         </section>
       </div>`;
@@ -348,7 +348,7 @@
     const list = document.getElementById("convList");
     if (!list) return;
     const lastMine = [...conv].reverse().find((x) => x.sender === "teacher" && !x.state);
-    list.innerHTML = conv.length ? conv.map((x) => `<div class="chat-msg chat-${x.sender}${x.state ? " is-" + x.state : ""}"><div class="chat-b">${richText(x.body)}</div>
+    list.innerHTML = conv.length ? conv.map((x) => `<div class="chat-msg chat-${x.sender}${x.state ? " is-" + x.state : ""}">${MP.chatBody(x)}
       <div class="chat-t">${x.state === "sending" ? "Enviando…" : x.state === "failed" ? "No se ha enviado. Vuelve a intentarlo." : esc(new Date(x.at).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })) + (lastMine && x.id === lastMine.id && convSeen >= x.id ? " · Visto" : "")}</div></div>`).join("")
       : `<p class="muted small chat-empty">Todavía no hay mensajes. Escríbele tú el primero.</p>`;
     list.scrollTop = list.scrollHeight;
@@ -391,7 +391,23 @@
   }, 30000);
 
   /* --- Calendario --- */
-  let calFrom = null, moving = null;
+  let calFrom = null, moving = null, noting = null;
+  const sessKey = (x) => `${x.src}|${x.ref}|${x.orig}`;
+  function noteForm(x) {
+    const n = x.note || {};
+    return `
+      <form class="p-note full" data-src="${esc(x.src)}" data-ref="${x.ref}" data-orig="${esc(x.orig)}">
+        <div><label>Lo que habéis visto</label><textarea name="summary" rows="3" placeholder="Ej.: Pretérito perfecto, cómo pedir en un restaurante…">${esc(n.summary || "")}</textarea></div>
+        <div><label>Vocabulario nuevo <span class="muted small">(una palabra o frase por línea)</span></label><textarea name="vocab" rows="4" placeholder="la cuenta – the bill&#10;¿Me pone…? – Could I have…?">${esc(n.vocab || "")}</textarea></div>
+        <div><label>Para practicar</label><textarea name="practice" rows="2" placeholder="Ej.: Escribe 5 frases sobre tu fin de semana">${esc(n.practice || "")}</textarea></div>
+        ${S.mailEnabled ? `<label class="check"><input type="checkbox" name="notify" ${n.mailed_at ? "" : "checked"}> ${n.mailed_at ? "Volver a enviarlo por email (ya se envió)" : "Enviarlo por email a los alumnos de esta clase"}</label>` : ""}
+        <p class="p-msg" role="alert"></p>
+        <div class="btn-row p-row"><button class="btn btn-ink p-small" type="submit">Guardar resumen</button><button class="btn p-small" type="button" data-note-cancel>Cerrar</button></div>
+        <p class="small muted">El alumno lo ve en su área (Clases → Clases dadas) y el vocabulario se le suma a su lista. Para borrarlo, vacía los tres campos y guarda.</p>
+      </form>`;
+  }
+  const noteBtn = (x) => x.status !== "cancelled" && x.startMs <= Date.now()
+    ? `<button type="button" class="link p-linkbtn" data-sess-note="${esc(sessKey(x))}">${x.note ? "✓ Resumen" : "Escribir resumen"}</button>` : "";
   const calLinks = (u) => {
     const webcal = u.replace(/^https?:/, "webcal:");
     return `
@@ -402,6 +418,8 @@
       </div>`;
   };
   function calendarPane(r) {
+    const recent = r.recent || [];
+    const inRecent = recent.some((x) => sessKey(x) === noting);
     const byDay = new Map();
     r.sessions.forEach((x) => { const d = x.local.slice(0, 10); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(x); });
     const dayLabel = (d) => { const t = new Date(d + "T12:00:00").toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" }); return t.charAt(0).toUpperCase() + t.slice(1); };
@@ -416,7 +434,9 @@
           <span class="p-nowrap">
             ${x.kind === "tutoring" ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}">Cancelar</button>` : x.status === "scheduled" ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}">Cancelar</button> · <button type="button" class="link p-linkbtn" data-sess-move="${esc(key)}">Mover</button>`
               : `<button type="button" class="link p-linkbtn" data-sess-restore="${esc(key)}">Deshacer</button>`}
+            ${noteBtn(x) ? " · " + noteBtn(x) : ""}
           </span>
+          ${noting === key && !inRecent ? noteForm(x) : ""}
           ${moving === key ? `
             <form class="p-move full" data-key="${esc(key)}">
               <label>Nueva fecha y hora (hora de España)</label>
@@ -431,6 +451,18 @@
           : `<p class="muted small">Suscríbete una vez y verás todas las clases (grupos y privadas) en tu calendario. Los cambios que hagas aquí se actualizan solos, aunque Google puede tardar unas horas en reflejarlos. Para que sea al momento, conecta Google Calendar en Ajustes.</p>
         ${calLinks(r.calendar)}`}
       </details>
+      ${recent.length ? `
+      <section class="p-sec p-first">
+        <h2 class="p-h2">Últimas clases <span class="muted small">(7 días)</span>${recent.filter((x) => !x.note).length ? ` <span class="p-count">${recent.filter((x) => !x.note).length}</span>` : ""}</h2>
+        <p class="small muted">Escribe un resumen corto al terminar cada clase: lo que habéis visto, el vocabulario nuevo y algo para practicar. Le llega al alumno por email y lo tiene en su área.</p>
+        <ul class="p-sesslist">${recent.map((x) => `
+          <li class="p-sess">
+            <span class="p-sess-t">${esc(x.local.slice(8, 10) + "/" + x.local.slice(5, 7))}</span>
+            <span class="p-sess-n">${esc(x.local.slice(11))} · ${esc(x.title)}</span>
+            <span class="p-nowrap">${noteBtn(x)}</span>
+            ${noting === sessKey(x) ? noteForm(x) : ""}
+          </li>`).join("")}</ul>
+      </section>` : ""}
       <section class="p-sec">
         <div class="p-calnav">
           <button type="button" class="btn p-small" data-cal-from="${shift(-42)}">← Anteriores</button>
@@ -455,10 +487,13 @@
           <input type="hidden" name="booking_url" value="${esc(st.booking_url || "")}">
           <div class="full"><label>Email donde recibes los avisos</label><input name="notify_email" type="email" value="${esc(st.notify_email || "")}">
             <p class="small muted p-hint">Entregas nuevas, tutorías reservadas o canceladas, matrículas, cambios de plan, bajas y pagos fallidos.</p></div>
+          <div class="full"><label>Email para avisos técnicos</label><input name="alert_email" type="email" value="${esc(st.alert_email || "")}">
+            <p class="small muted p-hint">Si algo falla (Google Calendar, el envío de emails o un error del servidor), llega un aviso aquí. Como mucho uno cada 6 horas por cada tipo de fallo.</p></div>
           <p class="p-msg full" role="alert"></p>
           <div class="full"><button class="btn btn-ink" type="submit">Guardar</button></div>
         </form>
       </section>
+      ${MP.installHtml({ title: "Instala el panel en tu móvil", lead: "Se abre a pantalla completa desde un icono, como una app.", btn: "Instalar", ios: "En el iPhone: pulsa Compartir (el cuadrado con la flecha) y después «Añadir a pantalla de inicio».", other: "Abre el menú del navegador y elige «Instalar aplicación» o «Añadir a pantalla de inicio».", later: "Ahora no" })}
       <section class="p-sec"><h2 class="p-h2">Copia de seguridad</h2>
         <p class="small muted">Descarga en Excel (CSV) los datos del portal. Los archivos subidos no van incluidos.</p>
         <div class="btn-row p-row">
@@ -654,6 +689,17 @@
     syncForm(f);
   });
 
+  main.addEventListener("change", async (e) => {
+    if (!e.target.matches("#convForm .chat-fin")) return;
+    const file = e.target.files[0]; e.target.value = "";
+    if (!file || !chatUser) return;
+    if (file.size > MAX_FILE) { alert("El archivo pesa más de 20 MB."); return; }
+    const i = document.getElementById("convInput"), caption = i.value.trim(); i.value = "";
+    const tmp = { id: "tmp" + Date.now(), sender: "teacher", body: caption || "📎 " + file.name, at: Date.now(), state: "sending", file: { name: file.name, local: true } };
+    conv.push(tmp); renderConv();
+    try { await api(`/api/admin/chat/${chatUser}/file`, { method: "POST", file, quiet: true, headers: { "x-caption": encodeURIComponent(caption) } }); loadConv(); }
+    catch { tmp.state = "failed"; renderConv(); if (caption && !i.value) i.value = caption; }
+  });
   main.addEventListener("keydown", (e) => {
     if (e.target.id === "convInput" && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.target.form.requestSubmit(); }
   });
@@ -681,7 +727,7 @@
         catch (err) { alert(err.code === "slot_taken" ? "Ese hueco ya no está libre (otra clase lo ocupa). Recházala y proponle otro por el chat." : errText(err)); }
         await refresh(); return show("alumnos");
       }
-      if (d.tab) { openStudent = null; openTask = null; editGroup = null; editTask = null; lastInvite = null; calFrom = null; moving = null; bgRefresh(); return show(d.tab); }
+      if (d.tab) { openStudent = null; openTask = null; editGroup = null; editTask = null; lastInvite = null; calFrom = null; moving = null; noting = null; bgRefresh(); return show(d.tab); }
       if ("gconnect" in d) { const r = await api("/api/admin/google/connect", { method: "POST" }); location.href = r.url; return; }
       if ("gdisconnect" in d) {
         if (!confirm("¿Desconectar Google Calendar? Las clases que ya están en tu calendario se quedan, pero dejarán de actualizarse.")) return;
@@ -702,6 +748,8 @@
       if ("addSlot" in d) { const box = b.closest(".p-slots"); box.querySelector(".p-slot-list").insertAdjacentHTML("beforeend", slotRow(null, Number(box.dataset.def))); return; }
       if ("delSlot" in d) { b.closest(".p-slot").remove(); return; }
       if (d.calFrom) { calFrom = d.calFrom; moving = null; return show("calendario"); }
+      if (d.sessNote) { noting = d.sessNote; moving = null; const k = "cal" + (calFrom || ""); return paneCache[k] ? shell(calendarPane(paneCache[k])) : show("calendario"); }
+      if ("noteCancel" in d) { noting = null; const k = "cal" + (calFrom || ""); return paneCache[k] ? shell(calendarPane(paneCache[k])) : show("calendario"); }
       if (d.sessMove) { moving = d.sessMove; return show("calendario"); }
       if ("moveCancel" in d) { moving = null; return show("calendario"); }
       if (d.sessCancel || d.sessRestore) {
@@ -781,6 +829,14 @@
         catch { tmp.state = "failed"; renderConv(); if (!i.value) i.value = body; return; }
         return loadConv();
       }
+      if (f.classList.contains("p-note")) {
+        const r = await api("/api/admin/notes", { method: "POST", json: { src: f.dataset.src, ref: Number(f.dataset.ref), orig: f.dataset.orig,
+          summary: el.summary.value, vocab: el.vocab.value, practice: el.practice.value, notify: !!el.notify?.checked } });
+        noting = null; delete paneCache["cal" + (calFrom || "")];
+        await show("calendario");
+        if (r.sent) alert(`Resumen guardado y enviado a ${r.sent} ${r.sent === 1 ? "alumno" : "alumnos"}.`);
+        return;
+      }
       if (f.classList.contains("p-move")) {
         const [src, ref, orig] = f.dataset.key.split("|");
         const notify = !!document.getElementById("calNotify")?.checked;
@@ -788,7 +844,7 @@
         moving = null; return show("calendario");
       }
       if (f.id === "settingsForm") {
-        await api("/api/admin/settings", { method: "PUT", json: { booking_url: el.booking_url.value, notify_email: el.notify_email.value, tutor_slots: readSlots(f) } });
+        await api("/api/admin/settings", { method: "PUT", json: { booking_url: el.booking_url.value, notify_email: el.notify_email.value, alert_email: el.alert_email.value, tutor_slots: readSlots(f) } });
         await refresh(); show("ajustes"); return;
       }
       if (f.id === "groupForm") {

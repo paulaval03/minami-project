@@ -33,7 +33,7 @@
     return call(path, opts);
   }
   async function call(path, opts) {
-    const init = { method: opts.method || "GET", credentials: "same-origin", headers: {} };
+    const init = { method: opts.method || "GET", credentials: "same-origin", headers: { ...(opts.headers || {}) } };
     if (opts.json !== undefined) { init.body = JSON.stringify(opts.json); init.headers["content-type"] = "application/json"; }
     if (opts.file) {
       init.body = opts.file;
@@ -83,9 +83,46 @@
     more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
     folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>',
     grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><rect x="13.5" y="13.5" width="7" height="7" rx="1"/>',
+    clip: '<path d="m20.5 11.5-8.3 8.3a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>'
   };
   const icon = (k) => `<svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[k] || ""}</svg>`;
 
-  window.MP = { cache, typing, icon, DATA, esc, safeUrl, richText, api, fmtSize, fmtDate, program, programLabel, MAX_FILE };
+  // Instalar como app: Android/ordenador con el aviso del navegador; iPhone con «Añadir a pantalla de inicio»
+  let deferred = null;
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferred = e; document.dispatchEvent(new Event("mp-installable")); });
+  window.addEventListener("appinstalled", () => { deferred = null; document.dispatchEvent(new Event("mp-installable")); });
+  const install = {
+    standalone: () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true,
+    ios: () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
+    can: () => !!deferred,
+    async prompt() { if (!deferred) return false; deferred.prompt(); const r = await deferred.userChoice.catch(() => ({})); deferred = null; return r.outcome === "accepted"; }
+  };
+  // Bloque «Instala la app». T: textos {title, lead, btn, ios, other, later}. banner: versión que se puede cerrar
+  const installHtml = (T, banner) => {
+    if (install.standalone()) return "";
+    if (banner) { try { if (localStorage.getItem("mp-inst-x")) return ""; } catch {} if (!(install.can() || install.ios()) || innerWidth > 760) return ""; }
+    const how = install.can() ? `<button type="button" class="btn btn-ink p-small" data-install>${esc(T.btn)}</button>` : `<p class="small">${esc(install.ios() ? T.ios : T.other)}</p>`;
+    return `<div class="p-install ${banner ? "is-banner" : ""}"><img src="/icons/icon-192.png" alt="" width="44" height="44"><div><strong>${esc(T.title)}</strong><p class="small muted">${esc(T.lead)}</p>${how}</div>
+      ${banner ? `<button type="button" class="chat-x" data-install-x aria-label="${esc(T.later)}">×</button>` : ""}</div>`;
+  };
+  document.addEventListener("click", async (e) => {
+    if (e.target.closest("[data-install]")) { await install.prompt(); document.querySelectorAll(".p-install").forEach((x) => x.remove()); }
+    if (e.target.closest("[data-install-x]")) { try { localStorage.setItem("mp-inst-x", "1"); } catch {} e.target.closest(".p-install")?.remove(); }
+  });
+  if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/portal/sw.js", { scope: "/portal/" }).catch(() => {}));
+
+  // Contenido de un mensaje del chat: texto, imagen o archivo adjunto
+  const chatBody = (x) => {
+    const f = x.file;
+    if (!f) return `<div class="chat-b">${richText(x.body)}</div>`;
+    const auto = x.body === "📎 " + f.name;
+    const att = f.local ? `<span class="chat-file">${icon("folder")}<span>${esc(f.name)}</span></span>`
+      : /^image\/(png|jpe?g|gif|webp|heic)$/i.test(f.mime || "") ? `<a class="chat-imgl" href="${esc(f.url)}" target="_blank" rel="noopener"><img class="chat-img" src="${esc(f.url)}" alt="${esc(f.name)}" loading="lazy"></a>`
+      : `<a class="chat-file" href="${esc(f.url)}">${icon("folder")}<span>${esc(f.name)}<small>${esc(fmtSize(f.size))}</small></span></a>`;
+    return `<div class="chat-b chat-hasfile">${att}${auto ? "" : `<div>${richText(x.body)}</div>`}</div>`;
+  };
+  const chatAttach = (label) => `<label class="chat-att" title="${esc(label)}" aria-label="${esc(label)}"><input type="file" class="chat-fin" hidden>${icon("clip")}</label>`;
+
+  window.MP = { cache, typing, icon, install, installHtml, chatBody, chatAttach, DATA, esc, safeUrl, richText, api, fmtSize, fmtDate, program, programLabel, MAX_FILE };
 })();

@@ -1,6 +1,6 @@
 import { CONFIG, PROGRAMS } from "../src/data/site.js";
 import { parseSlots, slotsText, expand, buildIcs, todayMadrid, capPerMonth, madridToUtc, madridLocal } from "./calendar.js";
-import { GOOGLE_SCHEMA, googleConfigured, googleStatus, googleStatusFrom, googleConnectUrl, googleCallback, googleDisconnect, syncSource, syncSessionChange, allSources, recordError, createBookingEvent, deleteBookingEvent, pollGoogleChanges } from "./google.js";
+import { GOOGLE_SCHEMA, googleConfigured, googleStatus, googleStatusFrom, googleConnectUrl, googleCallback, googleDisconnect, syncSource, syncSessionChange, allSources, recordError, onGoogleError, createBookingEvent, deleteBookingEvent, pollGoogleChanges } from "./google.js";
 /* MINAMI PROJECT — Worker del área de alumnos.
    Sirve la web estática (env.ASSETS) y la API del portal en /api/*.
    Datos: D1 (env.DB). Archivos: Workers KV (env.FILES). */
@@ -44,6 +44,8 @@ const SCHEMA = [
      teacher_mailed_at INTEGER NOT NULL DEFAULT 0, student_mailed_at INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS proposals (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, enrollment_id INTEGER, kind TEXT NOT NULL,
      data TEXT NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'pending', reply TEXT, created_at INTEGER NOT NULL, decided_at INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS class_notes (src TEXT NOT NULL, ref INTEGER NOT NULL, orig TEXT NOT NULL, summary TEXT, vocab TEXT, practice TEXT,
+     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, mailed_at INTEGER, PRIMARY KEY (src, ref, orig))`,
   `CREATE TABLE IF NOT EXISTS reminders (k TEXT NOT NULL, user_id INTEGER NOT NULL, sent_at INTEGER NOT NULL, PRIMARY KEY (k, user_id))`,
   `CREATE INDEX IF NOT EXISTS ix_enr_user ON enrollments(user_id)`,
   `CREATE INDEX IF NOT EXISTS ix_sess_user ON sessions(user_id)`,
@@ -53,10 +55,11 @@ const SCHEMA = [
 const COLUMNS = {
   users: { learner: "TEXT", consent_at: "INTEGER", stripe_customer: "TEXT", cal_token: "TEXT", availability: "TEXT", tz: "TEXT" },
   enrollments: { current_unit: "INTEGER", stripe_sub: "TEXT", private_slots: "TEXT", private_start: "TEXT" },
-  groups_: { slots: "TEXT", end_date: "TEXT" }
+  groups_: { slots: "TEXT", end_date: "TEXT" },
+  messages: { file_key: "TEXT", file_name: "TEXT", file_mime: "TEXT", file_size: "INTEGER" }
 };
 // Súbelo cada vez que cambie SCHEMA o COLUMNS: así la comprobación completa solo se hace una vez por versión
-const SCHEMA_V = "2026-12-08b";
+const SCHEMA_V = "2026-12-08c";
 let schemaReady = false;
 async function ensureSchema(db) {
   if (schemaReady) return;
@@ -81,8 +84,26 @@ const settingsMap = (res) => Object.fromEntries(res.results.map((r) => [r.key, r
 async function getSettings(env, o) {
   o = o || settingsMap(await settingsQ(env).all());
   return { booking_url: o.booking_url || "", notify_email: o.notify_email || env.NOTIFY_EMAIL || "hola@minami-project.com",
-    tutor_slots: parseSlots(o.tutor_slots || "[]") };
+    alert_email: o.alert_email ?? DEFAULT_ALERT, tutor_slots: parseSlots(o.tutor_slots || "[]") };
 }
+
+/* ---------- Avisos técnicos (a quien mantiene la web) ---------- */
+const DEFAULT_ALERT = "admin@minami-project.com", ALERT_GAP = 6 * 3600e3;
+// Como mucho un email cada 6 h por tipo de fallo. Si el que falla es Brevo, el aviso puede no llegar.
+async function alertTech(env, kind, title, lines) {
+  try {
+    if (!mailEnabled(env)) return;
+    const st = await getSettings(env);
+    if (!st.alert_email) return;
+    const key = "alert:" + kind.slice(0, 80);
+    const last = await env.DB.prepare(`SELECT value FROM settings WHERE key = ?`).bind(key).first();
+    if (last && Date.now() - Number(last.value) < ALERT_GAP) return;
+    await env.DB.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(key, String(Date.now())).run();
+    await sendMail(env, { to: st.alert_email, name: "MINAMI PROJECT", subject: `[Aviso técnico] ${title}`, noAlert: true,
+      lines: [...lines, `Hora: ${new Date().toLocaleString("es-ES", { timeZone: "Europe/Madrid" })} (España).`, "No se enviará otro aviso de este mismo fallo en las próximas 6 horas. Más detalle en Cloudflare → Workers → minami-project → Logs."] });
+  } catch (e) { console.error("alert", e); }
+}
+onGoogleError((env, e) => alertTech(env, "google", "Fallo con Google Calendar", ["La sincronización con Google Calendar ha dado un error:", String(e.message || e).slice(0, 500), "Si se repite, mira en el panel → Ajustes → Google Calendar. Puede que haya que volver a conectar la cuenta."]));
 
 /* ---------- Utilidades ---------- */
 const enc = new TextEncoder();
@@ -188,7 +209,7 @@ async function sendFile(env, key, filename, mime) {
 const mailEnabled = (env) => !!env.BREVO_API_KEY;
 const escHtml = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-async function sendMail(env, { to, name, subject, lines, button }) {
+async function sendMail(env, { to, name, subject, lines, button, noAlert }) {
   if (!mailEnabled(env) || !to) return false;
   const from = env.MAIL_FROM || "hola@minami-project.com";
   const text = lines.join("\n\n") + (button ? `\n\n${button.label}: ${button.url}` : "") + "\n\n— MINAMI PROJECT";
@@ -206,9 +227,17 @@ async function sendMail(env, { to, name, subject, lines, button }) {
         to: [{ email: to, name: name || to }], subject, htmlContent: html, textContent: text
       })
     });
-    if (!r.ok) console.error("brevo", r.status, await r.text());
+    if (!r.ok) {
+      const detail = (await r.text()).slice(0, 300);
+      console.error("brevo", r.status, detail);
+      if (!noAlert) await alertTech(env, "brevo", "Fallo al enviar emails (Brevo)", [`Brevo ha rechazado un email a ${to} («${subject}») con el código ${r.status}:`, detail, "Revisa en Brevo que la clave API sigue activa y que no se ha superado el límite diario."]);
+    }
     return r.ok;
-  } catch (e) { console.error("brevo", e); return false; }
+  } catch (e) {
+    console.error("brevo", e);
+    if (!noAlert) await alertTech(env, "brevo", "Fallo al enviar emails (Brevo)", [`No se ha podido conectar con Brevo para enviar «${subject}» a ${to}:`, String(e.message || e).slice(0, 300)]);
+    return false;
+  }
 }
 
 const MAIL = {
@@ -392,6 +421,29 @@ MAIL.session = (lang, name, status, orig, moved, tz) => {
   return { subject: status === "cancelled" ? (en ? "Class cancelled" : "Clase cancelada") : status === "moved" ? (en ? "Class rescheduled" : "Cambio de hora de clase") : (en ? "Class back on" : "Clase restablecida"), lines };
 };
 
+/* ---------- Alumnos de una clase concreta (grupo, privada o tutoría) ---------- */
+async function classRecipients(env, src, ref, orig) {
+  const q = src === "g"
+    ? env.DB.prepare(`SELECT DISTINCT u.id, u.email, u.name, u.lang, u.tz, u.learner FROM enrollments e JOIN users u ON u.id = e.user_id
+        WHERE e.group_id = ? AND u.active = 1 AND u.pw IS NOT NULL AND date(e.created_at / 1000, 'unixepoch') <= ?`).bind(ref, orig.slice(0, 10))
+    : src === "e"
+      ? env.DB.prepare(`SELECT u.id, u.email, u.name, u.lang, u.tz, u.learner FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.id = ? AND u.active = 1 AND u.pw IS NOT NULL`).bind(ref)
+      : env.DB.prepare(`SELECT u.id, u.email, u.name, u.lang, u.tz, u.learner FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.id = ? AND u.active = 1 AND u.pw IS NOT NULL`).bind(ref);
+  return (await q.all()).results;
+}
+
+/* ---------- Resumen de la clase (lo escribe la profesora al terminar) ---------- */
+const noteKey = (x) => `${x.src}|${x.ref}|${x.orig}`;
+const vocabLines = (v) => String(v || "").split("\n").map((l) => l.trim()).filter(Boolean);
+MAIL.note = (lang, name, when, n, learner) => {
+  const en = lang === "en";
+  const lines = [en ? `Hi ${name},` : `Hola, ${name}:`, en ? `Here is the summary of ${learner ? learner + "'s" : "your"} class on ${when}.` : `Aquí tienes el resumen de ${learner ? "la clase de " + learner : "tu clase"} del ${when}.`];
+  if (n.summary) lines.push((en ? "What we covered:\n" : "Lo que hemos visto:\n") + n.summary);
+  if (vocabLines(n.vocab).length) lines.push((en ? "New vocabulary:\n" : "Vocabulario nuevo:\n") + vocabLines(n.vocab).map((l) => "• " + l).join("\n"));
+  if (n.practice) lines.push((en ? "To practise:\n" : "Para practicar:\n") + n.practice);
+  return { subject: en ? "Your class summary" : "Resumen de tu clase", lines };
+};
+
 /* ---------- Recordatorio por email el día antes de cada clase ---------- */
 const REMIND_H = 24, REMIND_MIN_H = 2;
 MAIL.reminder = (lang, name, kind, when, meet, learner) => {
@@ -483,9 +535,10 @@ const CHAT_MAIL_GAP = 30 * 60e3; // como mucho un email de aviso cada 30 min por
 const chatInit = (env, userId) => env.DB.prepare(`INSERT OR IGNORE INTO chat_state (user_id) VALUES (?)`).bind(userId);
 const chatStateQ = (env, userId) => env.DB.prepare(`SELECT * FROM chat_state WHERE user_id = ?`).bind(userId);
 // Guarda el mensaje y responde enseguida; marcar como leído y los avisos por email van en segundo plano
-async function addMessage(env, ctx, url, userId, sender, body, bodyEs, mailStudent = true, forceMail = false) {
+async function addMessage(env, ctx, url, userId, sender, body, bodyEs, mailStudent = true, forceMail = false, file = null) {
   const [ins, , stR] = await env.DB.batch([
-    env.DB.prepare(`INSERT INTO messages (user_id, sender, body, body_es, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id, created_at`).bind(userId, sender, body, bodyEs || null, now()),
+    env.DB.prepare(`INSERT INTO messages (user_id, sender, body, body_es, created_at, file_key, file_name, file_mime, file_size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, created_at`)
+      .bind(userId, sender, body, bodyEs || null, now(), file?.key || null, file?.filename || null, file?.mime || null, file?.size || null),
     chatInit(env, userId),
     chatStateQ(env, userId)
   ]);
@@ -517,16 +570,27 @@ async function readChat(env, ctx, userId, after, viewer) {
   const col = viewer === "teacher" ? "teacher_seen" : "student_seen";
   const [, msgR, stR] = await env.DB.batch([
     chatInit(env, userId),
-    env.DB.prepare(`SELECT id, sender, body, body_es, created_at FROM messages WHERE user_id = ? AND id > ? ORDER BY id LIMIT 300`).bind(userId, after || 0),
+    env.DB.prepare(`SELECT id, sender, body, body_es, created_at, file_name, file_mime, file_size FROM messages WHERE user_id = ? AND id > ? ORDER BY id LIMIT 300`).bind(userId, after || 0),
     chatStateQ(env, userId)
   ]);
   const results = msgR.results, st = stR.results[0];
   const last = results.length ? results.at(-1).id : 0;
   if (last && last > st[col]) ctx.waitUntil(env.DB.prepare(`UPDATE chat_state SET ${col} = MAX(${col}, ?) WHERE user_id = ?`).bind(last, userId).run().catch((e) => console.error(e)));
   return {
-    messages: results.map((x) => ({ id: x.id, sender: x.sender, body: viewer === "teacher" && x.body_es ? x.body_es : x.body, at: x.created_at })),
+    messages: results.map((x) => ({ id: x.id, sender: x.sender, body: viewer === "teacher" && x.body_es ? x.body_es : x.body, at: x.created_at,
+      file: x.file_name ? { name: x.file_name, mime: x.file_mime, size: x.file_size, url: `/api/files/chat/${x.id}` } : null })),
     seenByOther: viewer === "teacher" ? st.student_seen : st.teacher_seen
   };
+}
+
+// Archivo en el chat: se guarda primero el archivo y después el mensaje que lo lleva
+async function chatFile(req, env, ctx, url, userId, sender) {
+  const key = `c:${randomToken()}`;
+  const f = await putFile(req, env, key);
+  if (f.error) return err(400, f.error);
+  const caption = str(decodeURIComponent(req.headers.get("x-caption") || ""), 1000);
+  const id = await addMessage(env, ctx, url, userId, sender, caption || `📎 ${f.filename}`, null, true, false, { key, ...f });
+  return json({ ok: true, id });
 }
 
 /* ---------- Propuestas de horario ---------- */
@@ -925,7 +989,7 @@ async function api(req, env, url, ctx) {
     const s = scopeSql(user.id), sa = scopeSql(user.id, "a");
     const t = todayMadrid();
     // Todo en paralelo: un solo viaje a la base de datos para los datos y otro (a la vez) para las clases
-    const [[enrR, matR, asgR, setR], sessions] = await Promise.all([
+    const [[enrR, matR, asgR, setR, notesR], sessions] = await Promise.all([
       env.DB.batch([
         enrQ(env, user.id),
         env.DB.prepare(`SELECT id, program, unit, title, kind, url, filename, size, created_at FROM materials WHERE ${s.sql} ORDER BY unit IS NULL, unit, id`).bind(...s.args),
@@ -935,11 +999,15 @@ async function api(req, env, url, ctx) {
                   s.feedback, s.fb_filename, s.corrected_at
            FROM assignments a LEFT JOIN submissions s ON s.assignment_id = a.id AND s.user_id = ?
            WHERE ${sa.sql} ORDER BY a.due IS NULL, a.due, a.id`).bind(user.id, ...sa.args),
-        settingsQ(env)
+        settingsQ(env),
+        env.DB.prepare(`SELECT * FROM class_notes WHERE (src = 'e' AND ref IN (SELECT id FROM enrollments WHERE user_id = ?))
+          OR (src = 'g' AND ref IN (SELECT group_id FROM enrollments WHERE user_id = ? AND group_id IS NOT NULL))
+          OR (src = 'b' AND ref IN (SELECT id FROM bookings WHERE user_id = ?))`).bind(user.id, user.id, user.id)
       ]),
       loadSessions(env, user.id, isoDay(Date.parse(t) - HISTORY_DAYS * 864e5), isoDay(Date.parse(t) + 28 * 864e5))
     ]);
     const enr = enrR.results, set = settingsMap(setR);
+    const notes = new Map(notesR.results.map((n) => [noteKey(n), n]));
     const { upcoming, history } = splitSessions(sessions, enr);
     const pick = (x) => ({ kind: x.kind, src: x.src, ref: x.ref, program: x.program, local: x.local, orig: x.orig, status: x.status, minutes: x.minutes, startMs: x.startMs, meet: x.meet || "" });
     return json({
@@ -947,7 +1015,8 @@ async function api(req, env, url, ctx) {
       booking_url: (await getSettings(env, set)).booking_url,
       googleInvites: googleStatusFrom(env, set).connected,
       upcoming: upcoming.map(pick),
-      history: history.map((x) => ({ kind: x.kind, program: x.program, local: x.local, minutes: x.minutes, startMs: x.startMs })),
+      history: history.map((x) => { const n = notes.get(noteKey(x)); return { kind: x.kind, program: x.program, local: x.local, minutes: x.minutes, startMs: x.startMs,
+        note: n ? { summary: n.summary || "", vocab: vocabLines(n.vocab), practice: n.practice || "" } : null }; }),
       historyDays: HISTORY_DAYS,
       enrollments: enr.map((e) => ({
         id: e.id, program: e.program, private_n: e.private_n, private_meet: e.private_meet, current_unit: e.current_unit,
@@ -967,6 +1036,12 @@ async function api(req, env, url, ctx) {
   if (path === "/api/chat/unread" && m === "GET") {
     const r = await env.DB.prepare(`SELECT COUNT(*) AS n FROM messages WHERE user_id = ? AND sender != 'student' AND id > COALESCE((SELECT student_seen FROM chat_state WHERE user_id = ?), 0)`).bind(user.id, user.id).first();
     return json({ unread: r.n });
+  }
+  if (path === "/api/chat/file" && m === "POST") {
+    if (user.role !== "student") return err(403, "forbidden");
+    const recent = await env.DB.prepare(`SELECT COUNT(*) AS n FROM messages WHERE user_id = ? AND sender = 'student' AND file_key IS NOT NULL AND created_at > ?`).bind(user.id, now() - 3600e3).first();
+    if (recent.n >= 30) return err(429, "too_many");
+    return chatFile(req, env, ctx, url, user.id, "student");
   }
   if (path === "/api/chat" && m === "POST") {
     if (user.role !== "student") return err(403, "forbidden");
@@ -1123,6 +1198,11 @@ async function api(req, env, url, ctx) {
 
   if (seg[0] === "files" && m === "GET") {
     const id = Number(seg[2]);
+    if (seg[1] === "chat") {
+      const msg = await env.DB.prepare(`SELECT user_id, file_key, file_name, file_mime FROM messages WHERE id = ?`).bind(id).first();
+      if (!msg || !msg.file_key || (user.role !== "admin" && msg.user_id !== user.id)) return err(404, "not_found");
+      return sendFile(env, msg.file_key, msg.file_name, msg.file_mime);
+    }
     if (seg[1] === "material") {
       const mat = user.role === "admin"
         ? await env.DB.prepare(`SELECT * FROM materials WHERE id = ?`).bind(id).first()
@@ -1183,6 +1263,7 @@ async function api(req, env, url, ctx) {
       return u ? json(r) : err(404, "not_found");
     }
     if (!(await uQ)) return err(404, "not_found");
+    if (m === "POST" && R[2] === "file") return chatFile(req, env, ctx, url, uid, "teacher");
     if (m === "POST") {
       const text = str((await body(req)).body, 4000);
       if (!text) return err(400, "invalid");
@@ -1267,7 +1348,10 @@ async function api(req, env, url, ctx) {
     const tslots = JSON.stringify(parseSlots(b.tutor_slots).map((x) => ({ ...x, m: 30 })));
     if (booking && !validUrl(booking)) return err(400, "invalid_url");
     if (notify && !validEmail(notify)) return err(400, "invalid");
+    const alertE = str(b.alert_email, 200).toLowerCase();
+    if (alertE && !validEmail(alertE)) return err(400, "invalid");
     await env.DB.batch([
+      env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('alert_email', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(alertE),
       env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('booking_url', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(booking),
       env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('notify_email', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(notify),
       env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('tutor_slots', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(tslots)
@@ -1320,9 +1404,11 @@ async function api(req, env, url, ctx) {
     const srcBefore = await userSources(env, id);
     const { results: subs } = await env.DB.prepare(`SELECT id FROM submissions WHERE user_id = ?`).bind(id).all();
     const { results: mats } = await env.DB.prepare(`SELECT id FROM materials WHERE user_id = ? AND kind = 'file'`).bind(id).all();
+    const { results: cfiles } = await env.DB.prepare(`SELECT file_key FROM messages WHERE user_id = ? AND file_key IS NOT NULL`).bind(id).all();
     await Promise.all([
       ...subs.flatMap((s) => [env.FILES.delete(`s:${s.id}`), env.FILES.delete(`f:${s.id}`)]),
-      ...mats.map((x) => env.FILES.delete(`m:${x.id}`))
+      ...mats.map((x) => env.FILES.delete(`m:${x.id}`)),
+      ...cfiles.map((x) => env.FILES.delete(x.file_key))
     ]);
     await env.DB.batch([
       env.DB.prepare(`DELETE FROM submissions WHERE user_id = ?`).bind(id),
@@ -1331,6 +1417,9 @@ async function api(req, env, url, ctx) {
       env.DB.prepare(`DELETE FROM enrollments WHERE user_id = ?`).bind(id),
       env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(id),
       env.DB.prepare(`DELETE FROM invites WHERE user_id = ?`).bind(id),
+      env.DB.prepare(`DELETE FROM messages WHERE user_id = ?`).bind(id),
+      env.DB.prepare(`DELETE FROM chat_state WHERE user_id = ?`).bind(id),
+      env.DB.prepare(`DELETE FROM proposals WHERE user_id = ?`).bind(id),
       env.DB.prepare(`DELETE FROM users WHERE id = ? AND role = 'student'`).bind(id)
     ]);
     gsync(ctx, env, url, srcBefore);
@@ -1403,10 +1492,42 @@ async function api(req, env, url, ctx) {
     const t = todayMadrid();
     const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("from") || "") ? url.searchParams.get("from") : t;
     const to = isoDay(Date.parse(from) + 42 * 864e5);
-    const [list, tok] = await Promise.all([loadSessions(env, null, from, to), calToken(env, user.id)]);
-    return json({ from, to, calendar: calUrl(url.origin, tok), sessions: list.map((x) => ({
-      src: x.src, ref: x.ref, orig: x.orig, local: x.local, status: x.status, minutes: x.minutes, kind: x.kind, program: x.program,
-      title: sessionTitle(x, "es", true), meet: x.meet || "" })) });
+    const rFrom = isoDay(Date.parse(t) - 7 * 864e5);
+    const [list, tok, recentAll, notesR] = await Promise.all([loadSessions(env, null, from, to), calToken(env, user.id), loadSessions(env, null, rFrom, t),
+      env.DB.prepare(`SELECT * FROM class_notes WHERE orig >= ? AND orig <= ?`).bind(from < rFrom ? from : rFrom, to + "T23:59").all()]);
+    const notes = new Map(notesR.results.map((n) => [noteKey(n), n]));
+    const pick = (x) => {
+      const n = notes.get(noteKey(x));
+      return { src: x.src, ref: x.ref, orig: x.orig, local: x.local, status: x.status, minutes: x.minutes, kind: x.kind, program: x.program, startMs: x.startMs,
+        title: sessionTitle(x, "es", true), meet: x.meet || "", note: n ? { summary: n.summary || "", vocab: n.vocab || "", practice: n.practice || "", mailed_at: n.mailed_at } : null };
+    };
+    const recent = recentAll.filter((x) => x.status !== "cancelled" && x.startMs <= Date.now()).reverse().map(pick);
+    return json({ from, to, calendar: calUrl(url.origin, tok), recent, sessions: list.map(pick) });
+  }
+  if (R[0] === "notes" && m === "POST") {
+    const b = await body(req);
+    const src = ["g", "e", "b"].includes(b.src) ? b.src : null, ref = intOrNull(b.ref), orig = str(b.orig, 16);
+    if (!src || !ref || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(orig)) return err(400, "invalid");
+    const n = { summary: str(b.summary, 4000), vocab: str(b.vocab, 4000), practice: str(b.practice, 2000) };
+    if (!n.summary && !n.vocab && !n.practice) {
+      await env.DB.prepare(`DELETE FROM class_notes WHERE src = ? AND ref = ? AND orig = ?`).bind(src, ref, orig).run();
+      return json({ ok: true, deleted: true });
+    }
+    await env.DB.prepare(`INSERT INTO class_notes (src, ref, orig, summary, vocab, practice, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(src, ref, orig) DO UPDATE SET summary = excluded.summary, vocab = excluded.vocab, practice = excluded.practice, updated_at = excluded.updated_at`)
+      .bind(src, ref, orig, n.summary, n.vocab, n.practice, now(), now()).run();
+    let sent = 0;
+    if (b.notify && mailEnabled(env)) {
+      const users = await classRecipients(env, src, ref, orig);
+      // Si la clase se movió, en el email va la hora a la que se dio de verdad
+      const ch = await env.DB.prepare(`SELECT new_start FROM session_changes WHERE src = ? AND ref_id = ? AND orig = ? AND status = 'moved'`).bind(src, ref, orig).first();
+      const local = ch?.new_start || orig;
+      ctx.waitUntil(Promise.all(users.map((u) => sendMail(env, { to: u.email, name: u.name, ...MAIL.note(u.lang, firstName(u), tzWhen(local, u.lang, u.tz), n, u.learner),
+        button: { label: u.lang === "en" ? "Open student area" : "Abrir el área de alumnos", url: portalUrl(url.origin, u.lang) + "#clases" } }))));
+      sent = users.length;
+      await env.DB.prepare(`UPDATE class_notes SET mailed_at = ? WHERE src = ? AND ref = ? AND orig = ?`).bind(now(), src, ref, orig).run();
+    }
+    return json({ ok: true, sent });
   }
   if (R[0] === "sessions" && m === "POST") {
     const b = await body(req);
@@ -1557,12 +1678,13 @@ function slowDb(db, ms, c) {
 export default {
   // Cada 15 minutos: trae las clases que se hayan cancelado o movido directamente en Google Calendar
   async scheduled(event, env, ctx) {
-    try { await ensureSchema(env.DB); } catch (e) { console.error(e); return; }
+    try { await ensureSchema(env.DB); } catch (e) { console.error(e); await alertTech(env, "schema", "La base de datos no responde", [String(e.stack || e.message || e).slice(0, 800)]); return; }
     try {
       if ((await googleStatus(env)).connected) await pollGoogleChanges(env);
     } catch (e) { console.error(e); await recordError(env, e); }
     // Después de traer los cambios de Google, para no recordar una clase que se acaba de cancelar allí
-    try { await sendReminders(env, env.SITE_URL || "https://minami-project.com"); } catch (e) { console.error(e); }
+    try { await sendReminders(env, env.SITE_URL || "https://minami-project.com"); }
+    catch (e) { console.error(e); await alertTech(env, "reminders", "Fallo en los recordatorios de clase", [String(e.stack || e.message || e).slice(0, 800)]); }
   },
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
@@ -1577,6 +1699,8 @@ export default {
         return await api(req, env, url, ctx);
       } catch (e) {
         console.error(e);
+        const where = `${req.method} ${url.pathname.replace(/\/\d+/g, "/:id").replace(/[A-Za-z0-9_-]{20,}/g, ":token")}`;
+        ctx.waitUntil(alertTech(env, "500 " + where, "Error en el servidor", [`Ha fallado ${where}:`, String(e.stack || e.message || e).slice(0, 800)]));
         return err(500, "server_error");
       }
     }

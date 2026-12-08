@@ -34,6 +34,10 @@
       forgot: "¿Has olvidado tu contraseña?", forgotTitle: "Recuperar contraseña", forgotLead: "Escribe el email con el que te diste de alta y te enviaremos un enlace para elegir una contraseña nueva.",
       sendLink: "Enviar enlace", forgotSent: "Si hay una cuenta con ese email, te acabamos de enviar el enlace. Revisa también la carpeta de spam.", backLogin: "← Volver a entrar",
       resetTitle: (n) => `Hola, ${n}. Elige una contraseña nueva`, resetBtn: "Guardar y entrar",
+      inst: { title: "Instala la app de MINAMI", lead: "Tus clases a un toque, a pantalla completa y sin buscar la web.", btn: "Instalar", ios: "En el iPhone: pulsa Compartir (el cuadrado con la flecha) y después «Añadir a pantalla de inicio».", other: "Abre el menú del navegador y elige «Instalar aplicación» o «Añadir a pantalla de inicio».", later: "Ahora no" },
+      notesT: "Resúmenes de tus clases", lastNote: "Resumen de tu última clase", vocabT: "Vocabulario", practiceT: "Para practicar", myVocab: "Tu vocabulario",
+      myVocabLead: "Todo el vocabulario nuevo de tus clases, lo más reciente primero.", moreNotes: "Ver resúmenes anteriores", allNotes: "Ver todos los resúmenes", noteMark: "con resumen",
+      attach: "Adjuntar archivo o foto", tooBig: "El archivo pesa más de 20 MB.",
       vHome: "Inicio", vClasses: "Clases", vStudy: "Estudio", vChat: "Chat", vAccount: "Cuenta", heroKick: "Tu próxima clase", heroNow: "Empieza ahora", heroLive: "En curso",
       inMin: (n) => `en ${n} min`, inH: (n) => `en ${n} h`, tomorrow: "mañana", inDays: (n) => `en ${n} días`, seeAll: "Ver todas tus clases", heroNone: "No tienes clases en las próximas semanas.",
       statDone: "Clases dadas", statTasks: "Tareas pendientes", statTut: "Tutorías libres", minShort: "min", tasksDue: (n) => n === 1 ? "Tienes 1 tarea pendiente" : `Tienes ${n} tareas pendientes`, openTasks: "Ver tareas", plan: "Tu plan",
@@ -77,6 +81,10 @@
       forgot: "Forgot your password?", forgotTitle: "Reset your password", forgotLead: "Enter the email you signed up with and we'll send you a link to choose a new password.",
       sendLink: "Send link", forgotSent: "If there's an account with that email, we've just sent you the link. Check your spam folder too.", backLogin: "← Back to sign in",
       resetTitle: (n) => `Hi, ${n}. Choose a new password`, resetBtn: "Save and sign in",
+      inst: { title: "Install the MINAMI app", lead: "Your classes one tap away, full screen, no need to look for the website.", btn: "Install", ios: "On iPhone: tap Share (the square with the arrow), then «Add to Home Screen».", other: "Open your browser menu and choose «Install app» or «Add to Home Screen».", later: "Not now" },
+      notesT: "Your class summaries", lastNote: "Summary of your last class", vocabT: "Vocabulary", practiceT: "To practise", myVocab: "Your vocabulary",
+      myVocabLead: "All the new vocabulary from your classes, most recent first.", moreNotes: "See earlier summaries", allNotes: "See all summaries", noteMark: "with summary",
+      attach: "Attach a file or photo", tooBig: "The file is larger than 20 MB.",
       vHome: "Home", vClasses: "Classes", vStudy: "Study", vChat: "Chat", vAccount: "Account", heroKick: "Your next class", heroNow: "Starting now", heroLive: "In progress",
       inMin: (n) => `in ${n} min`, inH: (n) => `in ${n} h`, tomorrow: "tomorrow", inDays: (n) => `in ${n} days`, seeAll: "See all your classes", heroNone: "No classes scheduled in the coming weeks.",
       statDone: "Classes taken", statTasks: "Tasks to do", statTut: "Tutorials left", minShort: "min", tasksDue: (n) => n === 1 ? "You have 1 task to do" : `You have ${n} tasks to do`, openTasks: "See tasks", plan: "Your plan",
@@ -486,6 +494,46 @@
       </section>`;
   }
 
+  function noteCard(x) {
+    const n = x.note, d = new Date(x.startMs);
+    const kind = x.kind === "group" ? t("groupClass") : x.kind === "tutoring" ? t("tutoringClass") : t("privClass");
+    return `
+      <article class="p-notec">
+        <p class="p-notec-h">${esc(d.toLocaleDateString(LL(), { weekday: "long", day: "numeric", month: "long" }))} · ${esc(kind)}</p>
+        ${n.summary ? `<p>${richText(n.summary)}</p>` : ""}
+        ${n.vocab.length ? `<p class="p-lbl">${t("vocabT")}</p><ul class="p-vocab">${n.vocab.map((v) => `<li>${esc(v)}</li>`).join("")}</ul>` : ""}
+        ${n.practice ? `<p class="p-lbl">${t("practiceT")}</p><p>${richText(n.practice)}</p>` : ""}
+      </article>`;
+  }
+  function notesBlock() {
+    const withNote = (data.history || []).filter((x) => x.note);
+    if (!withNote.length) return "";
+    return `
+      <section class="p-sec" id="resumenes">
+        <h2 class="p-h2">${t("notesT")}</h2>
+        ${withNote.slice(0, 3).map(noteCard).join("")}
+        ${withNote.length > 3 ? `<details class="p-task"><summary><span class="p-task-t">${t("moreNotes")} (${withNote.length - 3})</span></summary><div class="p-task-b">${withNote.slice(3).map(noteCard).join("")}</div></details>` : ""}
+      </section>`;
+  }
+  function lastNoteBlock() {
+    const x = (data.history || [])[0];
+    if (!x || !x.note || Date.now() - x.startMs > 14 * 864e5) return "";
+    return `<section class="p-sec"><h2 class="p-h2">${t("lastNote")}</h2>${noteCard(x)}<p><button type="button" class="link p-linkbtn" data-goto="clases">${t("allNotes")}</button></p></section>`;
+  }
+  function vocabBlock() {
+    const items = (data.history || []).filter((x) => x.note && x.note.vocab.length);
+    if (!items.length) return "";
+    const all = items.flatMap((x) => x.note.vocab.map((v) => ({ v, ms: x.startMs })));
+    const row = (o) => `<li><span>${esc(o.v)}</span><span class="muted small">${esc(new Date(o.ms).toLocaleDateString(LL(), { day: "numeric", month: "short" }))}</span></li>`;
+    return `
+      <section class="p-sec" id="vocabulario">
+        <h2 class="p-h2">${t("myVocab")} <span class="muted small">(${all.length})</span></h2>
+        <p class="small muted">${t("myVocabLead")}</p>
+        <ul class="p-next p-vlist">${all.slice(0, 30).map(row).join("")}</ul>
+        ${all.length > 30 ? `<details class="p-task"><summary><span class="p-task-t">+ ${all.length - 30}</span></summary><ul class="p-next p-vlist">${all.slice(30).map(row).join("")}</ul></details>` : ""}
+      </section>`;
+  }
+
   function historyBlock() {
     const h = data.history || [];
     const L = lang === "en" ? "en-GB" : "es-ES";
@@ -504,7 +552,7 @@
           <summary><span class="p-task-t">${t("histSee")}</span></summary>
           <div class="p-task-b">${months.map((m) => `
             <p class="p-lbl">${esc(m.label.charAt(0).toUpperCase() + m.label.slice(1))} · ${esc(t("histMonth", m.items.length))}</p>
-            <ul class="p-next p-hist">${m.items.map((x) => `<li><span>${esc(new Date(x.startMs).toLocaleString(L, { weekday: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }))}</span><span class="muted">${esc(kind(x))}</span></li>`).join("")}</ul>`).join("")}
+            <ul class="p-next p-hist">${m.items.map((x) => `<li><span>${esc(new Date(x.startMs).toLocaleString(L, { weekday: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }))}</span><span class="muted">${esc(kind(x))}${x.note ? ` · ${esc(t("noteMark"))}` : ""}</span></li>`).join("")}</ul>`).join("")}
           </div>
         </details>` : `<p class="muted">${t("histNone")}</p>`}
       </section>`;
@@ -522,16 +570,19 @@
       ${V("inicio", `
         <h1 class="p-h1">${esc(t("hello", me.name.split(" ")[0]))}</h1>
         ${me.learner ? `<p class="lead p-learner">${esc(t("learnerOf", me.learner))}</p>` : ""}
+        <div class="js-inst-b">${MP.installHtml(t("inst"), true)}</div>
         ${heroBlock()}
         ${statsBlock()}
         ${pending ? `<button type="button" class="p-alert" data-goto="estudio"><span>${esc(t("tasksDue", pending))}</span><span aria-hidden="true">→</span></button>` : ""}
+        ${lastNoteBlock()}
         ${(data.upcoming || []).filter((x) => x.status !== "cancelled").length > 1 ? `<section class="p-sec"><h2 class="p-h2">${t("next")}</h2><ul class="p-evs">${data.upcoming.filter((x) => x.status !== "cancelled").slice(1, 4).map(evRow).join("")}</ul></section>` : ""}`)}
-      ${V("clases", `${nextBlock()}${tutBlock()}${scheduleBlock()}${historyBlock()}`)}
+      ${V("clases", `${nextBlock()}${notesBlock()}${tutBlock()}${scheduleBlock()}${historyBlock()}`)}
       ${V("estudio", `
         <section class="p-sec p-first">
           <h2 class="p-h2">${t("tasks")}${pending ? ` <span class="p-count">${pending}</span>` : ""}</h2>
           ${tasks.length ? tasks.map(taskItem).join("") : `<p class="muted">${t("noTasks")}</p>`}
         </section>
+        ${vocabBlock()}
         <section class="p-sec">
           <h2 class="p-h2">${t("materials")}</h2>
           ${materialsBlock(data.materials)}
@@ -554,8 +605,9 @@
           </form>
         </details>
       </section>
-        <section class="p-sec">
-          <div class="btn-row p-row"><button type="button" class="btn p-small" id="logout2">${t("logout")}</button></div>
+        <section class="p-sec p-plain">
+          <div class="js-inst">${MP.installHtml(t("inst"))}</div>
+          <div class="btn-row p-row" style="margin-top:1.2rem"><button type="button" class="btn p-small" id="logout2">${t("logout")}</button></div>
         </section>`)}`;
   }
 
@@ -614,6 +666,11 @@
   // Al volver a la pestaña tras un rato, se ponen al día los datos sin recargar
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && me && data && Date.now() - lastLoad > 60e3) refreshDashboard().catch(() => {});
+  });
+
+  document.addEventListener("mp-installable", () => {
+    main.querySelectorAll(".js-inst").forEach((el) => { el.innerHTML = MP.installHtml(t("inst")); });
+    main.querySelectorAll(".js-inst-b").forEach((el) => { el.innerHTML = MP.installHtml(t("inst"), true); });
   });
 
   /* ---- Eventos ---- */
@@ -750,7 +807,7 @@
       <section class="chat-panel" id="chatPanel" hidden aria-label="${esc(t("chatTitle"))}">
         <header><strong id="chatTitle">${esc(t("chatTitle"))}</strong><button type="button" class="chat-x" id="chatClose" aria-label="${esc(t("chatClose"))}">×</button></header>
         <div class="chat-list" id="chatList" aria-live="polite"></div>
-        <form class="chat-form" id="chatForm"><textarea id="chatInput" rows="2" placeholder="${esc(t("chatPh"))}" aria-label="${esc(t("chatPh"))}"></textarea><button class="btn btn-ink p-small" type="submit">${t("chatSend")}</button></form>
+        <form class="chat-form" id="chatForm">${MP.chatAttach(t("attach"))}<textarea id="chatInput" rows="2" placeholder="${esc(t("chatPh"))}" aria-label="${esc(t("chatPh"))}"></textarea><button class="btn btn-ink p-small" type="submit">${t("chatSend")}</button></form>
       </section>`);
     document.getElementById("chatClose").addEventListener("click", () => toggleChat(false));
     document.getElementById("chatForm").addEventListener("submit", async (e) => {
@@ -763,6 +820,16 @@
       chatMsgs.push(tmp); renderChat();
       try { await api("/api/chat", { method: "POST", json: { body }, quiet: true }); await chatPoll(true); }
       catch { tmp.state = "failed"; renderChat(); if (!i.value) i.value = body; }
+    });
+    document.querySelector("#chatForm .chat-fin").addEventListener("change", async (e) => {
+      const file = e.target.files[0]; e.target.value = "";
+      if (!file) return;
+      if (file.size > MAX_FILE) { alert(t("tooBig")); return; }
+      const i = document.getElementById("chatInput"), caption = i.value.trim(); i.value = "";
+      const tmp = { id: "tmp" + Date.now(), sender: "student", body: caption || "📎 " + file.name, at: Date.now(), state: "sending", file: { name: file.name, local: true } };
+      chatMsgs.push(tmp); renderChat();
+      try { await api("/api/chat/file", { method: "POST", file, quiet: true, headers: { "x-caption": encodeURIComponent(caption) } }); await chatPoll(true); }
+      catch { tmp.state = "failed"; renderChat(); if (caption && !i.value) i.value = caption; }
     });
     document.getElementById("chatInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); document.getElementById("chatForm").requestSubmit(); } });
     document.addEventListener("visibilitychange", () => schedule());
@@ -806,7 +873,7 @@
     const lastMine = [...chatMsgs].reverse().find((x) => x.sender === "student" && !x.state);
     list.innerHTML = chatMsgs.length ? chatMsgs.map((x) => `
       <div class="chat-msg chat-${x.sender}${x.state ? " is-" + x.state : ""}">
-        <div class="chat-b">${richText(x.body)}</div>
+        ${MP.chatBody(x)}
         <div class="chat-t">${x.state === "sending" ? esc(t("sending")) : x.state === "failed" ? esc(t("sendFail")) : `${x.sender === "teacher" ? esc(t("chatTeacher")) + " · " : ""}${esc(new Date(x.at).toLocaleString(L(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}${lastMine && x.id === lastMine.id && chatSeenByTeacher >= x.id ? " · " + esc(t("chatSeen")) : ""}`}</div>
       </div>`).join("") : `<p class="muted small chat-empty">${t("chatEmpty")}</p>`;
     if (atEnd || true) list.scrollTop = list.scrollHeight;

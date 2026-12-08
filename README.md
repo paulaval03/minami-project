@@ -106,3 +106,9 @@ Cada cambio que subas a GitHub se publica solo.
 ### Recordatorios e historial
 - El cron de cada 15 min envía un email al alumno cuando falta 24 h o menos para cada clase (grupo, privada o tutoría), y nunca con menos de 2 h. Tabla `reminders` para no repetir; si la clase se mueve, se manda otro con la hora nueva. Se envía después de traer los cambios de Google.
 - `/api/student` devuelve `history` (clases dadas del último año, sin canceladas; en grupos, desde que se creó la matrícula). La ficha del panel lo pide a `/api/admin/students/:id/history`.
+
+### Resúmenes de clase, archivos en el chat, app instalable y avisos técnicos
+- `class_notes` (src, ref, orig): resumen, vocabulario (una línea por palabra) y práctica. La profesora lo escribe en Calendario → «Últimas clases» (7 días). `POST /api/admin/notes` lo guarda y, con `notify`, lo envía a los alumnos de esa clase (`classRecipients`). El alumno lo ve en `/api/student` → `history[].note`.
+- Chat con archivos: `POST /api/chat/file` (alumno) y `POST /api/admin/chat/:uid/file` (profesora), cuerpo = el archivo, cabeceras `x-filename` y opcional `x-caption`. Se guardan en KV con clave `c:<token>`; descarga en `/api/files/chat/:id` (solo el propio alumno o la profesora). Al eliminar un alumno se borran sus mensajes y archivos del chat.
+- PWA: `public/portal/manifest.webmanifest`, `public/portal/admin/manifest.webmanifest`, iconos en `public/icons/`, `public/portal/sw.js` (no guarda nada en caché; solo una página «Sin conexión»).
+- Avisos técnicos: `alertTech()` manda un email a Ajustes → «Email para avisos técnicos» (por defecto admin@minami-project.com) cuando falla Google, Brevo, un endpoint (500) o el cron. Como mucho uno cada 6 h por tipo (claves `alert:*` en `settings`).

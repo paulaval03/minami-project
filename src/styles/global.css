@@ -736,3 +736,29 @@ body.mp-loading::before{content:"";position:fixed;top:0;left:0;z-index:9999;heig
   .p-calnav>span{grid-column:1 / -1;grid-row:1}
   .p-calnav .btn{width:100%}
 }
+
+.p-install{display:flex;gap:1rem;align-items:flex-start;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:1rem;margin-top:1rem}
+.p-install img{border-radius:11px;flex:none}
+.p-install p{margin:.2rem 0 .6rem}
+.p-install>div{flex:1}
+.p-install .chat-x{margin:-.4rem -.4rem 0 0}
+
+.p-notec{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:1rem 1.15rem;margin-top:.8rem}
+.p-notec p{margin:.3rem 0 .6rem}
+.p-notec-h{font-weight:500;color:var(--mute);font-size:.9rem;margin-top:0!important}
+.p-notec-h::first-letter{text-transform:uppercase}
+.p-vocab{margin:.2rem 0 .7rem;padding-left:1.1rem}
+.p-vocab li{margin:.15rem 0}
+.p-vlist li{flex-direction:row!important;justify-content:space-between}
+.p-note{display:grid;gap:.8rem;margin-top:.8rem;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:1rem}
+.p-note textarea{width:100%}
+
+.chat-att{display:grid;place-items:center;min-width:44px;min-height:44px;border-radius:50%;cursor:pointer;color:var(--mute)}
+.chat-att:hover{color:var(--ink);background:var(--surface)}
+.chat-hasfile{display:flex;flex-direction:column;gap:.4rem}
+.chat-img{display:block;max-width:min(240px,60vw);max-height:260px;border-radius:10px;object-fit:cover}
+.chat-file{display:flex;align-items:center;gap:.5rem;color:inherit;text-decoration:none}
+.chat-file span{display:flex;flex-direction:column;overflow-wrap:anywhere}
+.chat-file small{opacity:.7;font-size:.75rem}
+.p-sec.p-plain{border-top:0;padding-top:0;margin-top:1rem}
+.app-view[data-v="cuenta"] .p-sec>.p-task:first-child{border-top:0}

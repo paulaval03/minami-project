@@ -280,7 +280,13 @@ export async function allSources(env) {
   const set = new Set([...g.results.map((r) => "g" + r.id), ...e.results.map((r) => "e" + r.id), ...have.results.map((r) => r.src + r.ref_id)]);
   return [...set].map((k) => ({ src: k[0], ref: Number(k.slice(1)) }));
 }
-export async function recordError(env, e) { await setS(env, "google_error", e ? `${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC · ${String(e.message || e).slice(0, 250)}` : null); }
+// Quien quiera enterarse de los errores de Google (el aviso técnico por email) se apunta aquí
+let errorHook = null;
+export const onGoogleError = (f) => { errorHook = f; };
+export async function recordError(env, e) {
+  await setS(env, "google_error", e ? `${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC · ${String(e.message || e).slice(0, 250)}` : null);
+  if (e && errorHook) await errorHook(env, e).catch(() => {});
+}
 
 /* ---------- Tutorías: un evento suelto por reserva ---------- */
 export async function createBookingEvent(env, { start, minutes, email, title, origin }) {
