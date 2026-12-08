@@ -34,6 +34,9 @@
       forgot: "¿Has olvidado tu contraseña?", forgotTitle: "Recuperar contraseña", forgotLead: "Escribe el email con el que te diste de alta y te enviaremos un enlace para elegir una contraseña nueva.",
       sendLink: "Enviar enlace", forgotSent: "Si hay una cuenta con ese email, te acabamos de enviar el enlace. Revisa también la carpeta de spam.", backLogin: "← Volver a entrar",
       resetTitle: (n) => `Hola, ${n}. Elige una contraseña nueva`, resetBtn: "Guardar y entrar",
+      vHome: "Inicio", vClasses: "Clases", vStudy: "Estudio", vChat: "Chat", vAccount: "Cuenta", heroKick: "Tu próxima clase", heroNow: "Empieza ahora", heroLive: "En curso",
+      inMin: (n) => `en ${n} min`, inH: (n) => `en ${n} h`, tomorrow: "mañana", inDays: (n) => `en ${n} días`, seeAll: "Ver todas tus clases", heroNone: "No tienes clases en las próximas semanas.",
+      statDone: "Clases dadas", statTasks: "Tareas pendientes", statTut: "Tutorías libres", minShort: "min", tasksDue: (n) => n === 1 ? "Tienes 1 tarea pendiente" : `Tienes ${n} tareas pendientes`, openTasks: "Ver tareas", plan: "Tu plan",
       learnerOf: (n) => `Área de ${n}`, consent: (n) => `Soy el padre, la madre o el tutor legal de ${n} y autorizo que MINAMI PROJECT trate sus datos para darle las clases, según la política de privacidad.`,
       consentReq: "Para continuar, marca la casilla de autorización.", curUnit: "Vais por la", next: "Próximas clases", hist: "Clases dadas", histCount: (n) => n === 1 ? "1 clase en el último año" : `${n} clases en el último año`, histNone: "Aquí irán apareciendo las clases que vayas dando.", histSee: "Ver el historial", histMonth: (n) => n === 1 ? "1 clase" : `${n} clases`, sending: "Enviando…", sendFail: "No se ha enviado. Vuelve a intentarlo.", noNext: "No hay clases programadas en las próximas semanas.", cancelled: "Cancelada", movedTag: "Cambiada de hora",
       yourTime: "Horas en tu zona horaria", groupClass: "Clase en grupo", privClass: "Clase privada", addCal: "Añadir a tu calendario",
@@ -74,6 +77,9 @@
       forgot: "Forgot your password?", forgotTitle: "Reset your password", forgotLead: "Enter the email you signed up with and we'll send you a link to choose a new password.",
       sendLink: "Send link", forgotSent: "If there's an account with that email, we've just sent you the link. Check your spam folder too.", backLogin: "← Back to sign in",
       resetTitle: (n) => `Hi, ${n}. Choose a new password`, resetBtn: "Save and sign in",
+      vHome: "Home", vClasses: "Classes", vStudy: "Study", vChat: "Chat", vAccount: "Account", heroKick: "Your next class", heroNow: "Starting now", heroLive: "In progress",
+      inMin: (n) => `in ${n} min`, inH: (n) => `in ${n} h`, tomorrow: "tomorrow", inDays: (n) => `in ${n} days`, seeAll: "See all your classes", heroNone: "No classes scheduled in the coming weeks.",
+      statDone: "Classes taken", statTasks: "Tasks to do", statTut: "Tutorials left", minShort: "min", tasksDue: (n) => n === 1 ? "You have 1 task to do" : `You have ${n} tasks to do`, openTasks: "See tasks", plan: "Your plan",
       learnerOf: (n) => `${n}'s area`, consent: (n) => `I am ${n}'s parent or legal guardian and I authorise MINAMI PROJECT to process their data to teach the classes, as set out in the privacy policy.`,
       consentReq: "To continue, tick the authorisation box.", curUnit: "Currently on", next: "Upcoming classes", hist: "Classes taken", histCount: (n) => n === 1 ? "1 class in the last year" : `${n} classes in the last year`, histNone: "Your classes will appear here as you take them.", histSee: "See history", histMonth: (n) => n === 1 ? "1 class" : `${n} classes`, sending: "Sending…", sendFail: "Not sent. Please try again.", noNext: "No classes scheduled in the coming weeks.", cancelled: "Cancelled", movedTag: "Rescheduled",
       yourTime: "Times shown in your time zone", groupClass: "Group class", privClass: "Private class", addCal: "Add to your calendar",
@@ -94,7 +100,17 @@
   };
   const t = (k, ...a) => { const v = T[lang][k]; return typeof v === "function" ? v(...a) : v; };
 
-  let lastLoad = 0;
+  let lastLoad = 0, chatUnread = 0;
+  let view = ["inicio", "clases", "estudio", "cuenta"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "inicio";
+  function go(v) {
+    if (v === "chat") return toggleChat(true);
+    view = v;
+    main.querySelectorAll(".app-view").forEach((el) => { el.hidden = el.dataset.v !== v; });
+    main.querySelectorAll(".app-nav [data-view]").forEach((b) => b.toggleAttribute("aria-current", b.dataset.view === v));
+    main.querySelectorAll(".app-nav [aria-current]").forEach((b) => b.setAttribute("aria-current", "page"));
+    try { history.replaceState(null, "", v === "inicio" ? location.pathname + location.search : "#" + v); } catch {}
+    window.scrollTo(0, 0);
+  }
   let me = null, data = null, status = {}, calUrl = "", tut = null, tutPick = null, props = null, picker = null;
 
   function setLang(l, persist = true) {
@@ -384,22 +400,78 @@
       </section>`;
   }
 
+  const kindLabel = (x) => x.kind === "group" ? t("groupClass") : x.kind === "tutoring" ? t("tutoringClass") : t("privClass");
+  const LL = () => (lang === "en" ? "en-GB" : "es-ES");
+  function dateBadge(ms) {
+    const d = new Date(ms);
+    return `<span class="p-evd" aria-hidden="true"><span>${esc(d.toLocaleDateString(LL(), { weekday: "short" }).replace(".", ""))}</span><strong>${d.getDate()}</strong><span>${esc(d.toLocaleDateString(LL(), { month: "short" }).replace(".", ""))}</span></span>`;
+  }
+  function evRow(x) {
+    const off = x.status === "cancelled";
+    const full = new Date(x.startMs).toLocaleString(LL(), { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+    return `
+      <li class="p-ev ${off ? "is-off" : ""}">
+        ${dateBadge(x.startMs)}
+        <span class="p-evb"><strong>${esc(new Date(x.startMs).toLocaleTimeString(LL(), { hour: "2-digit", minute: "2-digit" }))}</strong> · ${esc(kindLabel(x))} <span class="muted small">· ${x.minutes} ${t("minShort")}</span>
+          <span class="sr-only">${esc(full)}</span>
+          ${off ? ` <span class="p-st p-st-off">${t("cancelled")}</span>` : x.status === "moved" ? ` <span class="p-st p-st-sent">${t("movedTag")}</span>` : ""}
+          ${x.kind === "private" && !off && x.startMs - Date.now() > 24 * 3600e3 ? `<br><button type="button" class="link p-linkbtn small" data-sch="move" data-enr="${x.ref}" data-orig="${esc(x.orig)}">${t("schMove")}</button>` : ""}</span>
+        ${!off && x.meet ? `<a class="btn p-small p-evgo" href="${esc(safeUrl(x.meet))}" target="_blank" rel="noopener">${t("join")}</a>` : ""}
+      </li>`;
+  }
+  const relTime = (ms, mins) => {
+    const d = ms - Date.now();
+    if (d <= 0) return Date.now() < ms + mins * 6e4 ? t("heroLive") : "";
+    if (d < 15 * 6e4) return t("heroNow");
+    if (d < 60 * 6e4) return t("inMin", Math.round(d / 6e4));
+    if (d < 20 * 3600e3) return t("inH", Math.round(d / 3600e3));
+    const days = Math.round((new Date(new Date(ms).toDateString()) - new Date(new Date().toDateString())) / 864e5);
+    return days <= 1 ? t("tomorrow") : t("inDays", days);
+  };
+  function heroBlock() {
+    const x = (data.upcoming || []).find((y) => y.status !== "cancelled");
+    if (!x) return `<div class="p-hero is-empty"><p class="p-hero-k">${t("heroKick")}</p><p>${t("heroNone")}</p></div>`;
+    const d = new Date(x.startMs);
+    const day = d.toLocaleDateString(LL(), { weekday: "long", day: "numeric", month: "long" });
+    return `
+      <div class="p-hero">
+        <p class="p-hero-k">${t("heroKick")} <span class="p-hero-rel">${esc(relTime(x.startMs, x.minutes))}</span></p>
+        <p class="p-hero-d">${esc(day.charAt(0).toUpperCase() + day.slice(1))}</p>
+        <p class="p-hero-t">${esc(d.toLocaleTimeString(LL(), { hour: "2-digit", minute: "2-digit" }))} · ${esc(kindLabel(x))} · ${x.minutes} ${t("minShort")}</p>
+        <div class="p-hero-a">
+          ${x.meet ? `<a class="btn btn-ink" href="${esc(safeUrl(x.meet))}" target="_blank" rel="noopener">${t("join")}</a>` : ""}
+          <button type="button" class="btn" data-goto="clases">${t("seeAll")}</button>
+        </div>
+      </div>`;
+  }
+  function statsBlock() {
+    const pending = data.assignments.filter((a) => !a.sub_id).length;
+    const moKey = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" }).slice(0, 7);
+    const tiles = [
+      [t("statDone"), (data.history || []).length, "clases"],
+      [t("statTasks"), pending, "estudio"],
+      ...(tut && tut.enabled ? [[t("statTut"), `${Math.max(0, tut.quota - (tut.used[moKey] || 0))}/${tut.quota}`, "clases"]] : [])
+    ];
+    return `<div class="p-stats">${tiles.map(([l, n, v]) => `<button type="button" class="p-stat" data-goto="${v}"><strong>${esc(n)}</strong><span>${esc(l)}</span></button>`).join("")}</div>`;
+  }
+  function navBlock() {
+    const items = [["inicio", "home", t("vHome")], ["clases", "cal", t("vClasses")], ["estudio", "book", t("vStudy")], ["chat", "chat", t("vChat")], ["cuenta", "user", t("vAccount")]];
+    const pending = data.assignments.filter((a) => !a.sub_id).length;
+    return `<nav class="app-nav" aria-label="${esc(t("area"))}">${items.map(([k, ic, l]) => `
+      <button type="button" data-view="${k}" ${k === view ? 'aria-current="page"' : ""}>${MP.icon(ic)}<span>${esc(l)}</span>${k === "chat" ? `<span class="p-count app-badge" id="chatBadge" ${chatUnread ? "" : "hidden"}>${chatUnread || ""}</span>` : k === "estudio" && pending ? `<span class="p-count app-badge">${pending}</span>` : ""}</button>`).join("")}
+    </nav>`;
+  }
+
   function nextBlock() {
     const up = data.upcoming || [];
     const hasSlots = up.length > 0;
     const when = (ms) => new Date(ms).toLocaleString(lang === "en" ? "en-GB" : "es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
     const webcal = calUrl ? calUrl.replace(/^https?:/, "webcal:") : "";
     return `
-      <section class="p-sec">
+      <section class="p-sec p-first">
         <h2 class="p-h2">${t("next")}</h2>
         ${hasSlots ? `<p class="small muted">${t("yourTime")} (${esc(Intl.DateTimeFormat().resolvedOptions().timeZone || "")})</p>
-        <ul class="p-next">${up.map((x) => `
-          <li class="${x.status === "cancelled" ? "is-off" : ""}">
-            <span><strong>${esc(when(x.startMs))}</strong> · ${x.kind === "group" ? t("groupClass") : x.kind === "tutoring" ? t("tutoringClass") : t("privClass")}</span>
-            <span>${x.status === "cancelled" ? `<span class="p-st p-st-off">${t("cancelled")}</span>` : x.status === "moved" ? `<span class="p-st p-st-sent">${t("movedTag")}</span>` : ""}
-              ${x.status !== "cancelled" && x.meet ? `<a class="link" href="${esc(safeUrl(x.meet))}" target="_blank" rel="noopener">${t("join")}</a>` : ""}
-              ${x.kind === "private" && x.status !== "cancelled" && x.startMs - Date.now() > 24 * 3600e3 ? ` · <button type="button" class="link p-linkbtn" data-sch="move" data-enr="${x.ref}" data-orig="${esc(x.orig)}">${t("schMove")}</button>` : ""}</span>
-          </li>`).join("")}</ul>` : `<p class="muted">${t("noNext")}</p>`}
+        <ul class="p-evs">${up.map((x) => evRow(x)).join("")}</ul>` : `<p class="muted">${t("noNext")}</p>`}
         ${data.googleInvites && hasSlots ? `<p class="small muted p-subcal">${esc(t("invites", me.email))}</p>` : ""}
         ${calUrl && hasSlots && !data.googleInvites ? `
         <div class="p-subcal">
@@ -443,26 +515,33 @@
     lastLoad = Date.now();
     const pending = data.assignments.filter((a) => !a.sub_id).length;
     const tasks = [...data.assignments].sort((a, b) => (!!a.sub_id - !!b.sub_id) || (!!a.corrected_at - !!b.corrected_at));
+    const V = (k, html) => `<div class="app-view" data-v="${k}" ${k === view ? "" : "hidden"}>${html}</div>`;
+    document.body.classList.add("has-app");
     main.innerHTML = `
-      <h1 class="p-h1">${esc(t("hello", me.name.split(" ")[0]))}</h1>
-      ${me.learner ? `<p class="lead p-learner">${esc(t("learnerOf", me.learner))}</p>` : ""}
-      <section class="p-sec">
-        <h2 class="p-h2">${t("contracted")}</h2>
-        ${data.enrollments.length ? `<div class="p-cards">${data.enrollments.map(enrollmentCard).join("")}</div>` : `<p class="muted">${t("noEnr")}</p>`}
-        ${DATA.stripePortal ? `<p class="p-manage"><a class="link" href="${esc(safeUrl(DATA.stripePortal))}" target="_blank" rel="noopener">${t("manage")}</a><span class="muted small"> · ${t("manageHelp")}</span></p>` : ""}
-      </section>
-      ${nextBlock()}
-      ${historyBlock()}
-      ${scheduleBlock()}
-      ${tutBlock()}
-      <section class="p-sec">
-        <h2 class="p-h2">${t("tasks")}${pending ? ` <span class="p-count">${pending}</span>` : ""}</h2>
-        ${tasks.length ? tasks.map(taskItem).join("") : `<p class="muted">${t("noTasks")}</p>`}
-      </section>
-      <section class="p-sec">
-        <h2 class="p-h2">${t("materials")}</h2>
-        ${materialsBlock(data.materials)}
-      </section>
+      ${navBlock()}
+      ${V("inicio", `
+        <h1 class="p-h1">${esc(t("hello", me.name.split(" ")[0]))}</h1>
+        ${me.learner ? `<p class="lead p-learner">${esc(t("learnerOf", me.learner))}</p>` : ""}
+        ${heroBlock()}
+        ${statsBlock()}
+        ${pending ? `<button type="button" class="p-alert" data-goto="estudio"><span>${esc(t("tasksDue", pending))}</span><span aria-hidden="true">→</span></button>` : ""}
+        ${(data.upcoming || []).filter((x) => x.status !== "cancelled").length > 1 ? `<section class="p-sec"><h2 class="p-h2">${t("next")}</h2><ul class="p-evs">${data.upcoming.filter((x) => x.status !== "cancelled").slice(1, 4).map(evRow).join("")}</ul></section>` : ""}`)}
+      ${V("clases", `${nextBlock()}${tutBlock()}${scheduleBlock()}${historyBlock()}`)}
+      ${V("estudio", `
+        <section class="p-sec p-first">
+          <h2 class="p-h2">${t("tasks")}${pending ? ` <span class="p-count">${pending}</span>` : ""}</h2>
+          ${tasks.length ? tasks.map(taskItem).join("") : `<p class="muted">${t("noTasks")}</p>`}
+        </section>
+        <section class="p-sec">
+          <h2 class="p-h2">${t("materials")}</h2>
+          ${materialsBlock(data.materials)}
+        </section>`)}
+      ${V("cuenta", `
+        <section class="p-sec p-first">
+          <h2 class="p-h2">${t("contracted")}</h2>
+          ${data.enrollments.length ? `<div class="p-cards">${data.enrollments.map(enrollmentCard).join("")}</div>` : `<p class="muted">${t("noEnr")}</p>`}
+          ${DATA.stripePortal ? `<p class="p-manage"><a class="link" href="${esc(safeUrl(DATA.stripePortal))}" target="_blank" rel="noopener">${t("manage")}</a><span class="muted small"> · ${t("manageHelp")}</span></p>` : ""}
+        </section>
       <section class="p-sec">
         <details class="p-task">
           <summary><span class="p-task-t">${t("changePw")}</span></summary>
@@ -474,7 +553,10 @@
             <button class="btn" type="submit">${t("save")}</button>
           </form>
         </details>
-      </section>`;
+      </section>
+        <section class="p-sec">
+          <div class="btn-row p-row"><button type="button" class="btn p-small" id="logout2">${t("logout")}</button></div>
+        </section>`)}`;
   }
 
   const fetchAll = () => Promise.all([api("/api/student"), api("/api/calendar").catch(() => ({})), api("/api/tutorias").catch(() => null), api("/api/proposals").catch(() => null)]);
@@ -546,6 +628,9 @@
   });
 
   main.addEventListener("click", async (e) => {
+    const nv = e.target.closest("[data-view], [data-goto]");
+    if (nv) return go(nv.dataset.view || nv.dataset.goto);
+    if (e.target.closest("#logout2")) { MP.cache.clear(); await api("/api/logout", { method: "POST" }).catch(() => {}); location.href = "/portal/"; return; }
     const sch = e.target.closest("[data-sch]"), pk = e.target.closest("[data-pick]");
     if (sch) {
       const kind = sch.dataset.sch, q = new URLSearchParams({ kind });
@@ -662,13 +747,11 @@
     if (chatReady || !me || me.role !== "student") return;
     chatReady = true;
     document.body.insertAdjacentHTML("beforeend", `
-      <button type="button" class="chat-fab" id="chatFab" aria-controls="chatPanel" aria-expanded="false"><span>${t("chat")}</span><span class="p-count" id="chatBadge" hidden></span></button>
       <section class="chat-panel" id="chatPanel" hidden aria-label="${esc(t("chatTitle"))}">
         <header><strong id="chatTitle">${esc(t("chatTitle"))}</strong><button type="button" class="chat-x" id="chatClose" aria-label="${esc(t("chatClose"))}">×</button></header>
         <div class="chat-list" id="chatList" aria-live="polite"></div>
         <form class="chat-form" id="chatForm"><textarea id="chatInput" rows="2" placeholder="${esc(t("chatPh"))}" aria-label="${esc(t("chatPh"))}"></textarea><button class="btn btn-ink p-small" type="submit">${t("chatSend")}</button></form>
       </section>`);
-    document.getElementById("chatFab").addEventListener("click", () => toggleChat(true));
     document.getElementById("chatClose").addEventListener("click", () => toggleChat(false));
     document.getElementById("chatForm").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -688,7 +771,7 @@
   function toggleChat(open) {
     chatOn = open;
     document.getElementById("chatPanel").hidden = !open;
-    document.getElementById("chatFab").setAttribute("aria-expanded", open);
+    main.querySelector('.app-nav [data-view="chat"]')?.setAttribute("aria-expanded", open);
     document.body.classList.toggle("chat-open", open);
     if (open) { chatPoll(true); setTimeout(() => document.getElementById("chatInput").focus(), 50); }
     schedule();
@@ -716,7 +799,7 @@
     } catch {}
     schedule();
   }
-  function badge(n) { const b = document.getElementById("chatBadge"); if (!b) return; b.hidden = !n; b.textContent = n || ""; }
+  function badge(n) { chatUnread = n || 0; const b = document.getElementById("chatBadge"); if (!b) return; b.hidden = !n; b.textContent = n || ""; }
   function renderChat() {
     const list = document.getElementById("chatList");
     const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 60;

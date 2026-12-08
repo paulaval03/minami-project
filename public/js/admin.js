@@ -38,7 +38,7 @@
 
   /* ---------- Acceso ---------- */
   function renderTools(logged) {
-    tools.innerHTML = logged ? `<a class="btn p-small" href="/" target="_blank" rel="noopener">Ver la web</a><button type="button" class="btn p-small" id="logout">Salir</button>` : "";
+    tools.innerHTML = logged ? `<a class="btn p-small p-web" href="/" target="_blank" rel="noopener">Ver la web</a><button type="button" class="btn p-small" id="logout">Salir</button>` : "";
   }
 
   function viewSetup() {
@@ -94,12 +94,21 @@
     if (["alumnos", "grupos", "ajustes"].includes(tab) && !MP.typing()) show(tab); else updateNav();
   }
   function navHtml() {
-    const tabs = [["alumnos", "Alumnos"], ["mensajes", "Mensajes"], ["grupos", "Grupos"], ["materiales", "Materiales"], ["tareas", "Tareas"], ["calendario", "Calendario"], ["ajustes", "Ajustes"]];
-    return `<nav class="p-tabs" aria-label="Secciones">
-        ${tabs.map(([k, l]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ""}>${l}${k === "tareas" && S.pending ? ` <span class="p-count">${S.pending}</span>` : ""}${k === "alumnos" && S.proposals?.length ? ` <span class="p-count">${S.proposals.length}</span>` : ""}${k === "mensajes" ? ` <span class="p-count" id="msgBadge" ${S.unreadChat ? "" : "hidden"}>${S.unreadChat || ""}</span>` : ""}</button>`).join("")}
+    const badge = (k) => k === "tareas" && S.pending ? ` <span class="p-count app-badge">${S.pending}</span>` : k === "alumnos" && S.proposals?.length ? ` <span class="p-count app-badge">${S.proposals.length}</span>` : k === "mensajes" ? ` <span class="p-count app-badge" id="msgBadge" ${S.unreadChat ? "" : "hidden"}>${S.unreadChat || ""}</span>` : "";
+    const b = ([k, l, ic]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ""}>${MP.icon(ic)}<span>${l}</span>${badge(k)}</button>`;
+    const main4 = [["alumnos", "Alumnos", "users"], ["mensajes", "Mensajes", "chat"], ["calendario", "Calendario", "cal"], ["tareas", "Tareas", "check"]];
+    const more = [["grupos", "Grupos", "grid"], ["materiales", "Materiales", "folder"], ["ajustes", "Ajustes", "gear"]];
+    const inMore = more.some(([k]) => k === tab);
+    return `<nav class="app-nav" aria-label="Secciones">
+        ${main4.map(b).join("")}
+        <button type="button" class="app-more-btn" data-more ${inMore ? 'aria-current="page"' : ""} aria-expanded="false">${MP.icon("more")}<span>Más</span></button>
+        <div class="app-more">${more.map(b).join("")}
+          <a class="mob-only" href="/" target="_blank" rel="noopener">Ver la web</a>
+          <button type="button" class="mob-only" id="logout2">Salir</button>
+        </div>
       </nav>`;
   }
-  function updateNav() { const n = main.querySelector(".p-tabs"); if (n) n.outerHTML = navHtml(); }
+  function updateNav() { const n = main.querySelector(".app-nav"); if (n) n.outerHTML = navHtml(); }
   // Pestañas que piden datos: se ve la última copia al instante y se actualiza al llegar la nueva
   const paneCache = {};
   let showSeq = 0;
@@ -115,6 +124,7 @@
   }
 
   function shell(inner) {
+    document.body.classList.add("has-app");
     main.innerHTML = `${navHtml()}
       <div id="pane">${inner}</div>`;
   }
@@ -180,8 +190,9 @@
     return `
       ${propsBox(S.proposals || [])}
       ${inviteBox(lastInvite)}
-      <section class="p-sec">
-        <h2 class="p-h2">Nuevo alumno</h2>
+      <section class="p-sec p-first">
+        <h2 class="p-h2">Alumnos <span class="muted small">(${S.students.length})</span></h2>
+        <details class="p-box" ${lastInvite || !S.students.length ? "open" : ""}><summary class="p-sum">+ Nuevo alumno</summary>
         <form id="newStudent" class="p-form p-grid" novalidate>
           <div><label for="nsName">Nombre y apellidos *</label><input id="nsName" name="name" required></div>
           <div><label for="nsEmail">Email * <span class="muted small">(el mismo con el que paga en Stripe)</span></label><input id="nsEmail" name="email" type="email" required></div>
@@ -193,9 +204,7 @@
           <p class="p-msg full" role="alert"></p>
           <div class="full"><button class="btn btn-ink" type="submit">Crear y generar enlace</button></div>
         </form>
-      </section>
-      <section class="p-sec">
-        <h2 class="p-h2">Alumnos <span class="muted small">(${S.students.length})</span></h2>
+        </details>
         ${S.students.length ? `
         <div class="tbl-wrap"><table class="p-table">
           <thead><tr><th>Nombre</th><th>Contratado</th><th>Estado</th><th></th></tr></thead>
@@ -318,7 +327,7 @@
   function chatPane() {
     const cur = threads.find((x) => x.user_id === chatUser);
     return `
-      <div class="adm-chat">
+      <div class="adm-chat ${chatUser ? "has-conv" : ""}">
         <nav class="adm-threads" aria-label="Conversaciones">
           ${threads.filter((x) => x.last_at || x.user_id === chatUser || x.active).map((x) => `
             <button type="button" class="adm-thread" data-thread="${x.user_id}" ${x.user_id === chatUser ? 'aria-current="true"' : ""}>
@@ -328,7 +337,7 @@
         </nav>
         <section class="adm-conv">
           ${cur ? `
-            <header style="padding:.8rem 1rem;border-bottom:1px solid var(--line)"><strong>${esc(cur.learner || cur.name)}</strong></header>
+            <header style="padding:.8rem 1rem;border-bottom:1px solid var(--line)"><button type="button" class="chat-x mob-only" data-conv-back aria-label="Volver">←</button><strong>${esc(cur.learner || cur.name)}</strong></header>
             <div class="chat-list" id="convList"></div>
             <form class="chat-form" id="convForm"><textarea id="convInput" rows="2" placeholder="Escribe una respuesta…"></textarea><button class="btn btn-ink p-small" type="submit">Enviar</button></form>`
           : `<p class="muted" style="margin:auto;padding:2rem">Elige una conversación.</p>`}
@@ -416,12 +425,12 @@
         </li>`;
     };
     return `
-      <section class="p-sec"><h2 class="p-h2">Tu calendario</h2>
+      <details class="p-box"><summary class="p-sum">${S.google?.connected ? "Tu Google Calendar está conectado" : "Ver las clases en tu calendario del móvil"}</summary>
         ${S.google?.connected
           ? `<p class="muted small">Las clases están en tu Google Calendar${S.google.account ? ` (${esc(S.google.account)})` : ""} y los alumnos las reciben como invitaciones. Lo que canceles o muevas aquí se cambia allí al momento y Google avisa a los alumnos.</p>`
           : `<p class="muted small">Suscríbete una vez y verás todas las clases (grupos y privadas) en tu calendario. Los cambios que hagas aquí se actualizan solos, aunque Google puede tardar unas horas en reflejarlos. Para que sea al momento, conecta Google Calendar en Ajustes.</p>
         ${calLinks(r.calendar)}`}
-      </section>
+      </details>
       <section class="p-sec">
         <div class="p-calnav">
           <button type="button" class="btn p-small" data-cal-from="${shift(-42)}">← Anteriores</button>
@@ -649,10 +658,17 @@
     if (e.target.id === "convInput" && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.target.form.requestSubmit(); }
   });
 
+  document.addEventListener("click", (e) => {
+    const nav = main.querySelector(".app-nav");
+    if (nav && nav.classList.contains("more-open") && !e.target.closest("[data-more]")) nav.classList.remove("more-open");
+  });
   main.addEventListener("click", async (e) => {
     const b = e.target.closest("button, a");
     if (!b) return;
     const d = b.dataset;
+    if ("more" in d) { const nav = b.closest(".app-nav"); nav.classList.toggle("more-open"); b.setAttribute("aria-expanded", nav.classList.contains("more-open")); return; }
+    if (b.id === "logout2") { MP.cache.clear(); await api("/api/logout", { method: "POST" }).catch(() => {}); location.href = "/portal/admin/"; return; }
+    if ("convBack" in d) { chatUser = null; clearTimeout(convTimer); shell(chatPane()); return; }
     try {
       if (d.thread) { chatUser = Number(d.thread); shell(chatPane()); document.getElementById("msgBadge")?.setAttribute("hidden", ""); return loadConv(true); }
       if (d.openChat) { chatUser = Number(d.openChat); openStudent = null; await refresh(); return show("mensajes"); }
