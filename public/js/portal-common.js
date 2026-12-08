@@ -84,6 +84,7 @@
     folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>',
     grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><rect x="13.5" y="13.5" width="7" height="7" rx="1"/>',
     clip: '<path d="m20.5 11.5-8.3 8.3a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>',
+    send: '<path d="M4 12 20 4l-6 16-3-7z"/><path d="m11 13 9-9"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>'
   };
   const icon = (k) => `<svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[k] || ""}</svg>`;
@@ -120,9 +121,41 @@
     const att = f.local ? `<span class="chat-file">${icon("folder")}<span>${esc(f.name)}</span></span>`
       : /^image\/(png|jpe?g|gif|webp|heic)$/i.test(f.mime || "") ? `<a class="chat-imgl" href="${esc(f.url)}" target="_blank" rel="noopener"><img class="chat-img" src="${esc(f.url)}" alt="${esc(f.name)}" loading="lazy"></a>`
       : `<a class="chat-file" href="${esc(f.url)}">${icon("folder")}<span>${esc(f.name)}<small>${esc(fmtSize(f.size))}</small></span></a>`;
-    return `<div class="chat-b chat-hasfile">${att}${auto ? "" : `<div>${richText(x.body)}</div>`}</div>`;
+    const img = att.indexOf("chat-imgl") > -1;
+    return `<div class="chat-b chat-hasfile${img ? " is-img" : ""}">${att}${auto ? "" : `<div class="chat-cap">${richText(x.body)}</div>`}</div>`;
   };
+  // El cuadro de texto del chat crece con lo que escribes (hasta unas 5 líneas)
+  document.addEventListener("input", (e) => {
+    const ta = e.target;
+    if (!ta.matches || !ta.matches("#chatInput, #convInput")) return;
+    ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px";
+    const list = ta.closest(".chat-panel, .adm-conv")?.querySelector(".chat-list");
+    if (list) list.scrollTop = list.scrollHeight;
+  });
+  document.addEventListener("submit", () => setTimeout(() => document.querySelectorAll("#chatInput, #convInput").forEach((ta) => { if (!ta.value) ta.style.height = ""; }), 0), true);
+  // Lista de mensajes: separadores por día, mensajes seguidos agrupados y la hora solo al final de cada grupo
+  function chatList(msgs, o) {
+    const L = o.lang === "en" ? "en-GB" : "es-ES";
+    const dayKey = (ms) => new Date(ms).toDateString();
+    const today = dayKey(Date.now()), yest = dayKey(Date.now() - 864e5);
+    const dayLabel = (ms) => { const k = dayKey(ms); if (k === today) return o.today; if (k === yest) return o.yesterday; const v = new Date(ms).toLocaleDateString(L, { weekday: "long", day: "numeric", month: "long" }); return v.charAt(0).toUpperCase() + v.slice(1); };
+    const hm = (ms) => new Date(ms).toLocaleTimeString(L, { hour: "2-digit", minute: "2-digit" });
+    const lastMine = [...msgs].reverse().find((x) => x.sender === o.mine && !x.state);
+    let out = "", prevDay = "";
+    msgs.forEach((x, i) => {
+      const d = dayKey(x.at);
+      if (d !== prevDay) { out += `<div class="chat-day"><span>${esc(dayLabel(x.at))}</span></div>`; prevDay = d; }
+      const next = msgs[i + 1], prev = msgs[i - 1];
+      const same = (a, b) => a && b && a.sender === b.sender && dayKey(a.at) === dayKey(b.at) && Math.abs(a.at - b.at) < 5 * 60e3;
+      const endOfGroup = !same(x, next), startOfGroup = !same(prev, x);
+      const meta = x.state === "sending" ? o.sending : x.state === "failed" ? o.failed
+        : endOfGroup ? `${hm(x.at)}${lastMine && x.id === lastMine.id && o.seen >= x.id ? " · " + o.seenTxt : ""}` : "";
+      out += `<div class="chat-msg chat-${x.sender}${x.sender === o.mine ? " is-mine" : " is-other"}${x.state ? " is-" + x.state : ""}${startOfGroup ? " g-start" : ""}${endOfGroup ? " g-end" : ""}">
+        ${chatBody(x)}${meta ? `<div class="chat-t">${esc(meta)}</div>` : ""}</div>`;
+    });
+    return out;
+  }
   const chatAttach = (label) => `<label class="chat-att" title="${esc(label)}" aria-label="${esc(label)}"><input type="file" class="chat-fin" hidden>${icon("clip")}</label>`;
 
-  window.MP = { cache, typing, icon, install, installHtml, chatBody, chatAttach, DATA, esc, safeUrl, richText, api, fmtSize, fmtDate, program, programLabel, MAX_FILE };
+  window.MP = { cache, typing, icon, install, installHtml, chatBody, chatAttach, chatList, DATA, esc, safeUrl, richText, api, fmtSize, fmtDate, program, programLabel, MAX_FILE };
 })();

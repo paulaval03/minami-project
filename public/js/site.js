@@ -161,7 +161,14 @@
       var fd = new FormData(form); fd.append("site_lang", D.lang); fd.append("form", "contacto");
       var key = p + ":" + (p === "private" ? a : a || "0");
       var link = intent === "book" && p ? D.paymentLinks[key] : "";
-      send(D.forms.contact, fd).then(function () {
+      var btn = $("#f-submit"); if (btn.disabled) return; btn.disabled = true;
+      // Reserva: se guarda en nuestra web (no por Formspree). La profesora solo recibe un email: «Nueva matrícula» si paga
+      // o «Reserva sin terminar» si al cabo de una hora no ha pagado. Consultas y lista de espera siguen yendo por Formspree.
+      var sending = link
+        ? fetch("/api/lead", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: form.name.value.trim(), email: form.email.value.trim(), lang: formLang(), site_lang: D.lang, program: p, addon: a, who: (form.querySelector('input[name="who"]:checked') || {}).value || "", message: form.message.value }) })
+            .then(function (r) { if (!r.ok) throw new Error("lead"); }).catch(function () { return send(D.forms.contact, fd); })
+        : send(D.forms.contact, fd);
+      sending.then(function () {
         if (link) {
           // Stripe Payment Link: una sola suscripción con el curso y, si las hay, las clases privadas
           location.href = link + (link.indexOf("?") > -1 ? "&" : "?") + "prefilled_email=" + encodeURIComponent(form.email.value) +
@@ -172,8 +179,10 @@
         }
         form.hidden = true;
         var ok = $("#formOk"); ok.classList.add("show"); ok.setAttribute("tabindex", "-1"); ok.focus();
-      }).catch(function () { err.textContent = ES ? "No se ha podido enviar. Inténtalo de nuevo en un momento." : "It couldn't be sent. Please try again in a moment."; });
+      }).catch(function () { btn.disabled = false; err.textContent = ES ? "No se ha podido enviar. Inténtalo de nuevo en un momento." : "It couldn't be sent. Please try again in a moment."; });
     });
+    // Si vuelve atrás desde la página de pago, el botón tiene que estar activo otra vez
+    window.addEventListener("pageshow", function () { var b = $("#f-submit"); if (b) b.disabled = false; });
   }
 
   /* ---------- Orientador de nivel ---------- */

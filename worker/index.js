@@ -46,6 +46,9 @@ const SCHEMA = [
      data TEXT NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'pending', reply TEXT, created_at INTEGER NOT NULL, decided_at INTEGER)`,
   `CREATE TABLE IF NOT EXISTS class_notes (src TEXT NOT NULL, ref INTEGER NOT NULL, orig TEXT NOT NULL, summary TEXT, vocab TEXT, practice TEXT,
      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, mailed_at INTEGER, PRIMARY KEY (src, ref, orig))`,
+  `CREATE TABLE IF NOT EXISTS leads (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, name TEXT, lang TEXT, site_lang TEXT, program TEXT, addon TEXT,
+     who TEXT, message TEXT, created_at INTEGER NOT NULL, notified_at INTEGER, converted_at INTEGER)`,
+  `CREATE INDEX IF NOT EXISTS ix_leads_email ON leads(email, created_at)`,
   `CREATE TABLE IF NOT EXISTS reminders (k TEXT NOT NULL, user_id INTEGER NOT NULL, sent_at INTEGER NOT NULL, PRIMARY KEY (k, user_id))`,
   `CREATE INDEX IF NOT EXISTS ix_enr_user ON enrollments(user_id)`,
   `CREATE INDEX IF NOT EXISTS ix_sess_user ON sessions(user_id)`,
@@ -59,7 +62,7 @@ const COLUMNS = {
   messages: { file_key: "TEXT", file_name: "TEXT", file_mime: "TEXT", file_size: "INTEGER" }
 };
 // Súbelo cada vez que cambie SCHEMA o COLUMNS: así la comprobación completa solo se hace una vez por versión
-const SCHEMA_V = "2026-12-08c";
+const SCHEMA_V = "2026-12-08d";
 let schemaReady = false, schemaRun = null;
 // Las peticiones que llegan a la vez esperan a la misma comprobación en vez de lanzar cada una la suya
 function ensureSchema(db) {
@@ -431,6 +434,23 @@ MAIL.session = (lang, name, status, orig, moved, tz) => {
   return { subject: status === "cancelled" ? (en ? "Class cancelled" : "Clase cancelada") : status === "moved" ? (en ? "Class rescheduled" : "Cambio de hora de clase") : (en ? "Class back on" : "Clase restablecida"), lines };
 };
 
+/* ---------- Reservas que no llegaron a pagarse ---------- */
+const LEAD_WAIT = 60 * 60e3;
+async function processLeads(env, origin) {
+  const { results } = await env.DB.prepare(`SELECT * FROM leads WHERE notified_at IS NULL AND converted_at IS NULL AND created_at < ? ORDER BY id LIMIT 20`).bind(now() - LEAD_WAIT).all();
+  for (const l of results) {
+    const paid = await env.DB.prepare(`SELECT 1 FROM users u JOIN enrollments e ON e.user_id = u.id WHERE u.email = ? AND e.created_at >= ? LIMIT 1`).bind(l.email, l.created_at - 10 * 60e3).first();
+    if (paid) { await env.DB.prepare(`UPDATE leads SET converted_at = ? WHERE id = ?`).bind(now(), l.id).run(); continue; }
+    await env.DB.prepare(`UPDATE leads SET notified_at = ? WHERE id = ?`).bind(now(), l.id).run();
+    await notifyTeacher(env, `Reserva sin terminar: ${l.name}`, [
+      `${l.name} (${l.email}) empezó a reservar ${comboText(l.program, Number(l.addon) || 0)}${l.who === "child" ? " para su hijo o hija" : ""} y fue a la página de pago, pero no ha completado el pago en la última hora.`,
+      l.message ? `Su mensaje: ${l.message}` : "",
+      `Idioma de la web: ${l.site_lang === "en" ? "inglés" : "español"}. Puede que solo tuviera una duda o un problema con la tarjeta: si quieres, escríbele a ${l.email}.`
+    ].filter(Boolean), origin);
+  }
+  await env.DB.prepare(`DELETE FROM leads WHERE created_at < ?`).bind(now() - 365 * 864e5).run();
+}
+
 /* ---------- Alumnos de una clase concreta (grupo, privada o tutoría) ---------- */
 async function classRecipients(env, src, ref, orig) {
   const q = src === "g"
@@ -758,6 +778,9 @@ async function stripeWebhook(req, env, url, ctx) {
       // No sabemos con certeza qué ha comprado: se guarda la suscripción en una nota y la profesora lo revisa
       await env.DB.prepare(`UPDATE users SET notes = trim(coalesce(notes, '') || ' [Stripe ' || ? || ': revisar lo contratado]') WHERE id = ?`).bind(o.subscription, u.id).run();
     }
+    // Lo que escribió en el formulario de reserva, si pasó por él
+    const lead = await env.DB.prepare(`SELECT who, message FROM leads WHERE email = ? AND created_at > ? ORDER BY id DESC LIMIT 1`).bind(email, now() - 7 * 864e5).first();
+    await env.DB.prepare(`UPDATE leads SET converted_at = ? WHERE email = ? AND converted_at IS NULL`).bind(now(), email).run();
     let invited = false;
     if (!u.pw) {
       const tok = await newInvite(env, u.id);
@@ -768,8 +791,10 @@ async function stripeWebhook(req, env, url, ctx) {
       `${u.name} (${email}) acaba de pagar en Stripe.`,
       amountOk ? `Lo contratado: ${comboText(ref.program, ref.n)}. Ya está en su ficha; solo falta asignarle grupo${ref.n ? " y el horario de las privadas" : ""}.`
                : "No he podido saber con seguridad qué ha contratado (pagó sin pasar por el formulario de la web o el importe no coincide). Revísalo en Stripe y añádelo en su ficha.",
+      lead?.who === "child" ? "En el formulario indicó que las clases son para su hijo o hija: pon el nombre del niño o la niña en su ficha («Si es menor»)." : "",
+      lead?.message ? `Su mensaje en el formulario: ${lead.message}` : "",
       invited ? "Le ha llegado por email su enlace para crear la contraseña." : u.pw ? "Ya tenía cuenta en el área de alumnos." : "No se ha podido enviar el email de acceso: genera el enlace desde su ficha y envíaselo."
-    ], url.origin));
+    ].filter(Boolean), url.origin));
     return json({ ok: true });
   }
 
@@ -885,6 +910,23 @@ async function api(req, env, url, ctx) {
       ON CONFLICT(email) DO UPDATE SET role = 'admin', name = excluded.name, pw = excluded.pw, active = 1 RETURNING id`)
       .bind(email, name, await hashPassword(password), now()).first();
     return json({ ok: true }, 200, { "set-cookie": await startSession(env, r.id) });
+  }
+
+  // Reserva desde la web justo antes de ir al pago. No se avisa a Paula al momento:
+  // si el pago se completa le llega «Nueva matrícula»; si no, a la hora le llega «Reserva sin terminar».
+  if (path === "/api/lead" && m === "POST") {
+    const b = await body(req);
+    const email = str(b.email, 200).toLowerCase(), name = str(b.name, 120);
+    if (!validEmail(email) || !name || !PROGRAM_IDS.includes(b.program)) return err(400, "invalid");
+    const busy = await env.DB.prepare(`SELECT COUNT(*) AS n FROM leads WHERE created_at > ?`).bind(now() - 10 * 60e3).first();
+    if (busy.n > 40) return err(429, "too_many");
+    const vals = [name, b.lang === "ja" ? "ja" : "es", b.site_lang === "en" ? "en" : "es", b.program, ["0", "4", "8"].includes(String(b.addon)) ? String(b.addon) : "0",
+      ["me", "child"].includes(b.who) ? b.who : "", str(b.message, 2000)];
+    // El mismo email que vuelve a intentarlo en las 2 últimas horas actualiza su reserva en vez de crear otra
+    const prev = await env.DB.prepare(`SELECT id FROM leads WHERE email = ? AND notified_at IS NULL AND converted_at IS NULL AND created_at > ? ORDER BY id DESC LIMIT 1`).bind(email, now() - 2 * 3600e3).first();
+    if (prev) await env.DB.prepare(`UPDATE leads SET name = ?, lang = ?, site_lang = ?, program = ?, addon = ?, who = ?, message = ?, created_at = ? WHERE id = ?`).bind(...vals, now(), prev.id).run();
+    else await env.DB.prepare(`INSERT INTO leads (name, lang, site_lang, program, addon, who, message, email, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(...vals, email, now()).run();
+    return json({ ok: true });
   }
 
   if (path === "/api/login" && m === "POST") {
@@ -1692,6 +1734,8 @@ export default {
     try {
       if ((await googleStatus(env)).connected) await pollGoogleChanges(env);
     } catch (e) { console.error(e); await recordError(env, e); }
+    try { await processLeads(env, env.SITE_URL || "https://minami-project.com"); }
+    catch (e) { console.error(e); await alertTech(env, "leads", "Fallo al revisar las reservas sin pagar", [String(e.stack || e.message || e).slice(0, 800)]); }
     // Después de traer los cambios de Google, para no recordar una clase que se acaba de cancelar allí
     try { await sendReminders(env, env.SITE_URL || "https://minami-project.com"); }
     catch (e) { console.error(e); await alertTech(env, "reminders", "Fallo en los recordatorios de clase", [String(e.stack || e.message || e).slice(0, 800)]); }

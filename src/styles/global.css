@@ -762,3 +762,33 @@ body.mp-loading::before{content:"";position:fixed;top:0;left:0;z-index:9999;heig
 .chat-file small{opacity:.7;font-size:.75rem}
 .p-sec.p-plain{border-top:0;padding-top:0;margin-top:1rem}
 .app-view[data-v="cuenta"] .p-sec>.p-task:first-child{border-top:0}
+
+/* Chat: agrupado por días y por remitente */
+.chat-list{gap:0;padding:.8rem .9rem 1rem}
+.chat-msg{margin-top:2px;max-width:82%}
+.chat-msg.g-start{margin-top:.7rem}
+.chat-day{display:flex;justify-content:center;margin:1rem 0 .3rem}
+.chat-day span{font-size:.75rem;color:var(--mute);background:var(--paper-2);border-radius:999px;padding:.2rem .75rem}
+.chat-b{padding:.5rem .8rem;border-radius:18px;font-size:.97rem}
+.chat-msg.is-mine .chat-b{border-bottom-right-radius:18px}
+.chat-msg.is-mine:not(.g-start) .chat-b{border-top-right-radius:6px}
+.chat-msg.is-mine:not(.g-end) .chat-b{border-bottom-right-radius:6px}
+.chat-msg.is-mine.g-end .chat-b{border-bottom-right-radius:6px}
+.chat-msg.is-other .chat-b{border-bottom-left-radius:18px}
+.chat-msg.is-other:not(.g-start) .chat-b{border-top-left-radius:6px}
+.chat-msg.is-other:not(.g-end) .chat-b{border-bottom-left-radius:6px}
+.chat-msg.is-other.g-end .chat-b{border-bottom-left-radius:6px}
+.chat-t{font-size:.7rem;margin-top:.2rem;padding:0 .3rem}
+.chat-b.is-img{padding:0;background:none!important;border:0!important;overflow:hidden}
+.chat-b.is-img .chat-img{border-radius:16px;max-width:min(260px,65vw)}
+.chat-b.is-img .chat-cap{padding:.45rem .8rem;border-radius:18px;margin-top:3px;background:var(--surface);border:1px solid var(--line);color:var(--ink)}
+.chat-msg.is-mine .chat-b.is-img .chat-cap{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.chat-form{align-items:flex-end;gap:.35rem;padding:.5rem .6rem}
+.chat-form textarea{min-height:44px;height:44px;max-height:140px;border-radius:22px;padding:.62rem 1rem;line-height:1.35;overflow-y:auto}
+.chat-send{display:grid;place-items:center;flex:none;width:44px;height:44px;border:0;border-radius:50%;background:var(--ink);color:var(--paper);cursor:pointer}
+.chat-send:hover{background:var(--accent)}
+.chat-send.is-busy::after{display:none}
+.chat-who{display:flex;align-items:center;gap:.65rem}
+.chat-who img{border-radius:50%}
+.chat-who span{display:flex;flex-direction:column;line-height:1.25}
+.chat-who small{font-size:.75rem;color:var(--mute);font-weight:400}

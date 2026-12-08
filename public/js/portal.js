@@ -46,7 +46,7 @@
       yourTime: "Horas en tu zona horaria", groupClass: "Clase en grupo", privClass: "Clase privada", addCal: "Añadir a tu calendario",
       addCalHelp: "Suscríbete una vez y tus clases aparecerán en tu calendario, con el enlace de Meet. Si una clase se cancela o cambia, se actualiza sola (Google puede tardar unas horas).",
       gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copiar enlace", copied: "Copiado", join: "Entrar", tutoringClass: "Tutoría", yourTimeShort: "tu hora", inSpain: "en España", dayN: ["", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"],
-      chat: "Chat", chatTitle: "Chat con tu profesora", chatPh: "Escribe un mensaje…", chatSend: "Enviar", chatEmpty: "Escribe aquí tus dudas. Tu profesora te responde en menos de 24 horas.", chatClose: "Cerrar", chatSeen: "Visto", chatTeacher: "Profesora", chatYou: "Tú",
+      chat: "Chat", chatTitle: "Chat con tu profesora", chatPh: "Escribe un mensaje…", chatSend: "Enviar", chatEmpty: "Escribe aquí tus dudas. Tu profesora te responde en menos de 24 horas.", chatClose: "Cerrar", chatSeen: "Visto", chatSub: "Suele responder en menos de 24 h", today: "Hoy", yesterday: "Ayer", chatTeacher: "Profesora", chatYou: "Tú",
       schTitle: "Tu horario", schWeekly: "Proponer horario fijo de las privadas", schAvail: "Indicar mi disponibilidad para el grupo", schMove: "Proponer otro horario",
       schPickWeekly: (n) => `Elige ${n === 1 ? "1 hueco" : n + " huecos"} a la semana para tus clases privadas (50 min).`, schPickAvail: "Marca las horas a las que podrías tener clase (puedes marcar varias).", schPickMove: "Elige la nueva fecha y hora para esa clase.",
       schNote: "Nota para tu profesora (opcional)", schSend: "Enviar propuesta", schCancel: "Cancelar", schSent: "Propuesta enviada. Tu profesora te responderá por el chat.", schAvailSaved: "Disponibilidad guardada.",
@@ -93,7 +93,7 @@
       yourTime: "Times shown in your time zone", groupClass: "Group class", privClass: "Private class", addCal: "Add to your calendar",
       addCalHelp: "Subscribe once and your classes will appear in your calendar with the Meet link. If a class is cancelled or moved, it updates by itself (Google may take a few hours).",
       gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copy link", copied: "Copied", join: "Join", tutoringClass: "Tutorial", yourTimeShort: "your time", inSpain: "in Spain", dayN: ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
-      chat: "Chat", chatTitle: "Chat with your teacher", chatPh: "Write a message…", chatSend: "Send", chatEmpty: "Write your questions here. Your teacher replies within 24 hours.", chatClose: "Close", chatSeen: "Seen", chatTeacher: "Teacher", chatYou: "You",
+      chat: "Chat", chatTitle: "Chat with your teacher", chatPh: "Write a message…", chatSend: "Send", chatEmpty: "Write your questions here. Your teacher replies within 24 hours.", chatClose: "Close", chatSeen: "Seen", chatSub: "Usually replies within 24 h", today: "Today", yesterday: "Yesterday", chatTeacher: "Teacher", chatYou: "You",
       schTitle: "Your schedule", schWeekly: "Propose a fixed schedule for private classes", schAvail: "Tell us when you can attend a group", schMove: "Propose another time",
       schPickWeekly: (n) => `Pick ${n === 1 ? "1 time" : n + " times"} a week for your private classes (50 min).`, schPickAvail: "Tick the times when you could have class (you can tick several).", schPickMove: "Pick the new date and time for that class.",
       schNote: "Note for your teacher (optional)", schSend: "Send proposal", schCancel: "Cancel", schSent: "Proposal sent. Your teacher will reply in the chat.", schAvailSaved: "Availability saved.",
@@ -805,9 +805,9 @@
     chatReady = true;
     document.body.insertAdjacentHTML("beforeend", `
       <section class="chat-panel" id="chatPanel" hidden aria-label="${esc(t("chatTitle"))}">
-        <header><strong id="chatTitle">${esc(t("chatTitle"))}</strong><button type="button" class="chat-x" id="chatClose" aria-label="${esc(t("chatClose"))}">×</button></header>
+        <header><span class="chat-who"><img src="/icons/icon-192.png" alt="" width="36" height="36"><span><strong id="chatTitle">${esc(t("chatTitle"))}</strong><small>${esc(t("chatSub"))}</small></span></span><button type="button" class="chat-x" id="chatClose" aria-label="${esc(t("chatClose"))}">×</button></header>
         <div class="chat-list" id="chatList" aria-live="polite"></div>
-        <form class="chat-form" id="chatForm">${MP.chatAttach(t("attach"))}<textarea id="chatInput" rows="2" placeholder="${esc(t("chatPh"))}" aria-label="${esc(t("chatPh"))}"></textarea><button class="btn btn-ink p-small" type="submit">${t("chatSend")}</button></form>
+        <form class="chat-form" id="chatForm">${MP.chatAttach(t("attach"))}<textarea id="chatInput" rows="1" placeholder="${esc(t("chatPh"))}" aria-label="${esc(t("chatPh"))}"></textarea><button class="chat-send" type="submit" aria-label="${esc(t("chatSend"))}">${MP.icon("send")}</button></form>
       </section>`);
     document.getElementById("chatClose").addEventListener("click", () => toggleChat(false));
     document.getElementById("chatForm").addEventListener("submit", async (e) => {
@@ -869,14 +869,9 @@
   function badge(n) { chatUnread = n || 0; const b = document.getElementById("chatBadge"); if (!b) return; b.hidden = !n; b.textContent = n || ""; }
   function renderChat() {
     const list = document.getElementById("chatList");
-    const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
-    const lastMine = [...chatMsgs].reverse().find((x) => x.sender === "student" && !x.state);
-    list.innerHTML = chatMsgs.length ? chatMsgs.map((x) => `
-      <div class="chat-msg chat-${x.sender}${x.state ? " is-" + x.state : ""}">
-        ${MP.chatBody(x)}
-        <div class="chat-t">${x.state === "sending" ? esc(t("sending")) : x.state === "failed" ? esc(t("sendFail")) : `${x.sender === "teacher" ? esc(t("chatTeacher")) + " · " : ""}${esc(new Date(x.at).toLocaleString(L(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}${lastMine && x.id === lastMine.id && chatSeenByTeacher >= x.id ? " · " + esc(t("chatSeen")) : ""}`}</div>
-      </div>`).join("") : `<p class="muted small chat-empty">${t("chatEmpty")}</p>`;
-    if (atEnd || true) list.scrollTop = list.scrollHeight;
+    list.innerHTML = chatMsgs.length ? MP.chatList(chatMsgs, { mine: "student", lang, seen: chatSeenByTeacher, seenTxt: t("chatSeen"), sending: t("sending"), failed: t("sendFail"), today: t("today"), yesterday: t("yesterday") })
+      : `<p class="muted small chat-empty">${t("chatEmpty")}</p>`;
+    list.scrollTop = list.scrollHeight;
   }
 
   document.documentElement.lang = lang;

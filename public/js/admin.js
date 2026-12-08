@@ -339,7 +339,7 @@
           ${cur ? `
             <header style="padding:.8rem 1rem;border-bottom:1px solid var(--line)"><button type="button" class="chat-x mob-only" data-conv-back aria-label="Volver">←</button><strong>${esc(cur.learner || cur.name)}</strong></header>
             <div class="chat-list" id="convList"></div>
-            <form class="chat-form" id="convForm">${MP.chatAttach("Adjuntar archivo o foto")}<textarea id="convInput" rows="2" placeholder="Escribe una respuesta…"></textarea><button class="btn btn-ink p-small" type="submit">Enviar</button></form>`
+            <form class="chat-form" id="convForm">${MP.chatAttach("Adjuntar archivo o foto")}<textarea id="convInput" rows="1" placeholder="Escribe una respuesta…" aria-label="Escribe una respuesta"></textarea><button class="chat-send" type="submit" aria-label="Enviar">${MP.icon("send")}</button></form>`
           : `<p class="muted" style="margin:auto;padding:2rem">Elige una conversación.</p>`}
         </section>
       </div>`;
@@ -347,9 +347,7 @@
   function renderConv() {
     const list = document.getElementById("convList");
     if (!list) return;
-    const lastMine = [...conv].reverse().find((x) => x.sender === "teacher" && !x.state);
-    list.innerHTML = conv.length ? conv.map((x) => `<div class="chat-msg chat-${x.sender}${x.state ? " is-" + x.state : ""}">${MP.chatBody(x)}
-      <div class="chat-t">${x.state === "sending" ? "Enviando…" : x.state === "failed" ? "No se ha enviado. Vuelve a intentarlo." : esc(new Date(x.at).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })) + (lastMine && x.id === lastMine.id && convSeen >= x.id ? " · Visto" : "")}</div></div>`).join("")
+    list.innerHTML = conv.length ? MP.chatList(conv, { mine: "teacher", lang: "es", seen: convSeen, seenTxt: "Visto", sending: "Enviando…", failed: "No se ha enviado. Vuelve a intentarlo.", today: "Hoy", yesterday: "Ayer" })
       : `<p class="muted small chat-empty">Todavía no hay mensajes. Escríbele tú el primero.</p>`;
     list.scrollTop = list.scrollHeight;
   }
