@@ -60,9 +60,14 @@ const COLUMNS = {
 };
 // Súbelo cada vez que cambie SCHEMA o COLUMNS: así la comprobación completa solo se hace una vez por versión
 const SCHEMA_V = "2026-12-08c";
-let schemaReady = false;
-async function ensureSchema(db) {
-  if (schemaReady) return;
+let schemaReady = false, schemaRun = null;
+// Las peticiones que llegan a la vez esperan a la misma comprobación en vez de lanzar cada una la suya
+function ensureSchema(db) {
+  if (schemaReady) return Promise.resolve();
+  if (!schemaRun) schemaRun = migrate(db).finally(() => { schemaRun = null; });
+  return schemaRun;
+}
+async function migrate(db) {
   try {
     const r = await db.prepare(`SELECT value FROM settings WHERE key = 'schema_v'`).first();
     if (r?.value === SCHEMA_V) { schemaReady = true; return; }
@@ -71,7 +76,12 @@ async function ensureSchema(db) {
   for (const [table, cols] of Object.entries(COLUMNS)) {
     const { results } = await db.prepare(`PRAGMA table_info(${table})`).all();
     const have = new Set(results.map((r) => r.name));
-    for (const [c, type] of Object.entries(cols)) if (!have.has(c)) await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${c} ${type}`).run();
+    for (const [c, type] of Object.entries(cols)) {
+      if (have.has(c)) continue;
+      // Varias peticiones a la vez pueden intentar crear la misma columna: si otra ya la creó, no es un error
+      try { await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${c} ${type}`).run(); }
+      catch (e) { if (!/duplicate column/i.test(String(e.message || e))) throw e; }
+    }
   }
   await db.prepare(`CREATE INDEX IF NOT EXISTS ix_enr_sub ON enrollments(stripe_sub)`).run();
   await db.prepare(`INSERT INTO settings (key, value) VALUES ('schema_v', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(SCHEMA_V).run();
@@ -1700,7 +1710,9 @@ export default {
       } catch (e) {
         console.error(e);
         const where = `${req.method} ${url.pathname.replace(/\/\d+/g, "/:id").replace(/[A-Za-z0-9_-]{20,}/g, ":token")}`;
-        ctx.waitUntil(alertTech(env, "500 " + where, "Error en el servidor", [`Ha fallado ${where}:`, String(e.stack || e.message || e).slice(0, 800)]));
+        // Un mismo fallo en varias pantallas a la vez = un solo aviso (se agrupa por el mensaje de error)
+        const sig = String(e.message || e).replace(/\d+/g, "#").slice(0, 60);
+        ctx.waitUntil(alertTech(env, "500 " + sig, "Error en el servidor", [`Ha fallado ${where}:`, String(e.stack || e.message || e).slice(0, 800)]));
         return err(500, "server_error");
       }
     }
