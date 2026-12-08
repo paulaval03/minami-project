@@ -84,3 +84,14 @@ Cada cambio que subas a GitHub se publica solo.
 - Huecos de tutoría: panel → Ajustes. Cada alumno de curso reserva como máximo 2 al mes por curso, con 24 h de antelación; los huecos que coinciden con una clase no se ofrecen. Tabla `bookings`.
 - Tarea programada cada 15 min (`triggers.crons` en `wrangler.jsonc`): trae al panel las clases sueltas canceladas o movidas directamente en Google Calendar, y las tutorías borradas o movidas allí.
 - Precio fundador: `CONFIG.founder` (precios y códigos promocionales de Stripe). La web añade `prefilled_promo_code` al enlace de pago cuando hay privadas.
+
+### Chat y propuestas de horario
+
+- Chat alumno–profesora: botón «Chat» en el área de alumnos y pestaña «Mensajes» en el panel. Se actualiza cada 5 s con la ventana abierta. Avisos por email como mucho uno cada 30 min por conversación. Tablas `messages` y `chat_state`.
+- Propuestas de horario (tabla `proposals`): horario fijo de las privadas, mover una clase privada concreta y disponibilidad para grupo. Solo se ofrecen horas libres de lunes a viernes de 8:00 a 22:00 (hora de España). La profesora acepta o rechaza en Alumnos; al aceptar se aplica sola al calendario y a Google.
+
+### Zonas horarias y eventos de Google
+
+- Todo se guarda en hora de España. El área de alumnos muestra horarios, próximas clases, tutorías y propuestas en la hora del navegador del alumno; los emails y mensajes del chat usan la zona horaria que el portal guarda al entrar (`users.tz`). La ficha del alumno en el panel muestra su zona y la diferencia con España.
+- Privadas: se dan las 4 primeras semanas de cada mes por cada día fijo (sin la 5.ª). En Google es una serie mensual `BYDAY=1MO,2MO,3MO,4MO`, sin excepciones en la invitación. Grupos: serie semanal.
+- Títulos cortos: «MINAMI · Español A1–A2» (grupos) y «MINAMI · Clase privada · Nombre» (en el idioma del alumno).

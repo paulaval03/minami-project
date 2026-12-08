@@ -38,7 +38,13 @@
       consentReq: "Para continuar, marca la casilla de autorización.", curUnit: "Vais por la", next: "Próximas clases", noNext: "No hay clases programadas en las próximas semanas.", cancelled: "Cancelada", movedTag: "Cambiada de hora",
       yourTime: "Horas en tu zona horaria", groupClass: "Clase en grupo", privClass: "Clase privada", addCal: "Añadir a tu calendario",
       addCalHelp: "Suscríbete una vez y tus clases aparecerán en tu calendario, con el enlace de Meet. Si una clase se cancela o cambia, se actualiza sola (Google puede tardar unas horas).",
-      gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copiar enlace", copied: "Copiado", join: "Entrar",
+      gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copiar enlace", copied: "Copiado", join: "Entrar", tutoringClass: "Tutoría", yourTimeShort: "tu hora", inSpain: "en España", dayN: ["", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"],
+      chat: "Chat", chatTitle: "Chat con tu profesora", chatPh: "Escribe un mensaje…", chatSend: "Enviar", chatEmpty: "Escribe aquí tus dudas. Tu profesora te responde en menos de 24 horas.", chatClose: "Cerrar", chatSeen: "Visto", chatTeacher: "Profesora", chatYou: "Tú",
+      schTitle: "Tu horario", schWeekly: "Proponer horario fijo de las privadas", schAvail: "Indicar mi disponibilidad para el grupo", schMove: "Proponer otro horario",
+      schPickWeekly: (n) => `Elige ${n === 1 ? "1 hueco" : n + " huecos"} a la semana para tus clases privadas (50 min).`, schPickAvail: "Marca las horas a las que podrías tener clase (puedes marcar varias).", schPickMove: "Elige la nueva fecha y hora para esa clase.",
+      schNote: "Nota para tu profesora (opcional)", schSend: "Enviar propuesta", schCancel: "Cancelar", schSent: "Propuesta enviada. Tu profesora te responderá por el chat.", schAvailSaved: "Disponibilidad guardada.",
+      schNone: "No hay huecos libres en esas fechas. Escríbele a tu profesora por el chat.", schYour: "Tus propuestas", schPending: "Pendiente", schAccepted: "Aceptada", schRejected: "No es posible", schTaken: "Ese hueco ya no está libre. Elige otro.",
+      schCurrent: "Horario actual", schWithdraw: "Retirar", schMyAvail: "Tu disponibilidad",
       tutTitle: "Tutorías", tutLeft: (n, q, mo) => `Te quedan ${n} de ${q} tutorías en ${mo}.`, tutMine: "Tus tutorías reservadas", tutPick: "Elige un hueco",
       tutNone: "No hay huecos libres en las próximas 3 semanas. Escribe a tu profesora si lo necesitas.", tutBook: "Reservar", tutConfirm: (w) => `¿Reservar la tutoría del ${w}?`,
       tutCancel: "Cancelar", tutCancelQ: "¿Cancelar esta tutoría? El hueco quedará libre para otra persona.", tutTooLate: "Quedan menos de 24 horas: ya no se puede cancelar desde aquí. Escribe a tu profesora.",
@@ -72,7 +78,13 @@
       consentReq: "To continue, tick the authorisation box.", curUnit: "Currently on", next: "Upcoming classes", noNext: "No classes scheduled in the coming weeks.", cancelled: "Cancelled", movedTag: "Rescheduled",
       yourTime: "Times shown in your time zone", groupClass: "Group class", privClass: "Private class", addCal: "Add to your calendar",
       addCalHelp: "Subscribe once and your classes will appear in your calendar with the Meet link. If a class is cancelled or moved, it updates by itself (Google may take a few hours).",
-      gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copy link", copied: "Copied", join: "Join",
+      gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copy link", copied: "Copied", join: "Join", tutoringClass: "Tutorial", yourTimeShort: "your time", inSpain: "in Spain", dayN: ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+      chat: "Chat", chatTitle: "Chat with your teacher", chatPh: "Write a message…", chatSend: "Send", chatEmpty: "Write your questions here. Your teacher replies within 24 hours.", chatClose: "Close", chatSeen: "Seen", chatTeacher: "Teacher", chatYou: "You",
+      schTitle: "Your schedule", schWeekly: "Propose a fixed schedule for private classes", schAvail: "Tell us when you can attend a group", schMove: "Propose another time",
+      schPickWeekly: (n) => `Pick ${n === 1 ? "1 time" : n + " times"} a week for your private classes (50 min).`, schPickAvail: "Tick the times when you could have class (you can tick several).", schPickMove: "Pick the new date and time for that class.",
+      schNote: "Note for your teacher (optional)", schSend: "Send proposal", schCancel: "Cancel", schSent: "Proposal sent. Your teacher will reply in the chat.", schAvailSaved: "Availability saved.",
+      schNone: "No free times on those dates. Write to your teacher in the chat.", schYour: "Your proposals", schPending: "Pending", schAccepted: "Accepted", schRejected: "Not possible", schTaken: "That time is no longer free. Pick another one.",
+      schCurrent: "Current schedule", schWithdraw: "Withdraw", schMyAvail: "Your availability",
       tutTitle: "Tutorials", tutLeft: (n, q, mo) => `You have ${n} of ${q} tutorials left in ${mo}.`, tutMine: "Your booked tutorials", tutPick: "Pick a time",
       tutNone: "No free times in the next 3 weeks. Write to your teacher if you need one.", tutBook: "Book", tutConfirm: (w) => `Book the tutorial on ${w}?`,
       tutCancel: "Cancel", tutCancelQ: "Cancel this tutorial? The time will be free for someone else.", tutTooLate: "Less than 24 hours left: it can't be cancelled here. Write to your teacher.",
@@ -82,7 +94,7 @@
   };
   const t = (k, ...a) => { const v = T[lang][k]; return typeof v === "function" ? v(...a) : v; };
 
-  let me = null, data = null, status = {}, calUrl = "", tut = null, tutPick = null;
+  let me = null, data = null, status = {}, calUrl = "", tut = null, tutPick = null, props = null, picker = null;
 
   function setLang(l, persist = true) {
     lang = l;
@@ -190,12 +202,24 @@
     });
   }
 
+  /* Zona horaria del alumno: el horario fijo (en hora de España) se muestra en su hora */
+  const myTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  const isMadrid = () => !myTz || new Date().toLocaleString("en", { timeZone: myTz }) === new Date().toLocaleString("en", { timeZone: "Europe/Madrid" });
+  const localSched = (slots) => {
+    const parts = slots.map((x) => { const ms = weeklyMs(x.d, x.t); return `${wkLabel(ms)} ${hm(ms)}`; });
+    const es = slots.map((x) => `${t("dayN")[x.d]} ${x.t}`);
+    return `${esc(parts.join(" · "))} <span class="muted">(${esc(t("yourTimeShort"))})</span><br><span class="muted small">${esc(es.join(" · "))} ${esc(t("inSpain"))}</span>`;
+  };
+
   function enrollmentCard(e) {
     const p = program(e.program);
     const price = e.program === "private" ? DATA.prices["priv" + e.private_n] : DATA.prices[p.price];
     const extra = e.program !== "private" && e.private_n ? DATA.prices["priv" + e.private_n] : 0;
     const inc = p.lang && DATA.includes[p.lang] && e.program !== "private" ? DATA.includes[p.lang].items[lang] : [];
-    const sched = e.group ? (lang === "en" ? e.group.schedule_en || e.group.schedule_es : e.group.schedule_es || e.group.schedule_en) : "";
+    // Ya en HTML: en su hora (con la de España debajo) si vive en otra zona horaria
+    const gTxt = e.group ? (lang === "en" ? e.group.schedule_en || e.group.schedule_es : e.group.schedule_es || e.group.schedule_en) : "";
+    const sched = e.group && e.group.slots?.length && !isMadrid() ? localSched(e.group.slots) : (gTxt ? richText(gTxt) : "");
+    const privSched = e.private_slots?.length && !isMadrid() ? localSched(e.private_slots) : (e.private_schedule ? richText(e.private_schedule) : "");
     return `
       <article class="p-card">
         <p class="p-kick">${esc(e.program === "private" ? "" : (p.lang === "ja" ? (lang === "en" ? "Japanese" : "Japonés") : (lang === "en" ? "Spanish" : "Español")) + " " + p.level)}</p>
@@ -206,7 +230,7 @@
         ${e.program !== "private" ? `
           <dl class="p-dl">
             ${e.group ? `<dt>${t("group")}</dt><dd>${esc(e.group.name)}</dd>` : ""}
-            <dt>${t("schedule")}</dt><dd>${sched ? richText(sched) : t("tbd")}</dd>
+            <dt>${t("schedule")}</dt><dd>${sched || t("tbd")}</dd>
             ${e.group && e.group.start_date ? `<dt>${t("starts")}</dt><dd>${esc(fmtDate(e.group.start_date, lang))}</dd>` : ""}
           </dl>
           ${e.current_unit ? `<p class="p-unitnow">${t(me.learner ? "curUnit" : "curUnitMe")} <strong>${esc(t("unit", e.current_unit))}</strong></p>` : ""}
@@ -216,7 +240,7 @@
           </div>` : ""}
         ${e.private_n ? `
           <dl class="p-dl">
-            <dt>${t("privSchedule")}</dt><dd>${e.private_schedule ? richText(e.private_schedule) : t("tbd")}</dd>
+            <dt>${t("privSchedule")}</dt><dd>${privSched || t("tbd")}</dd>
           </dl>
           ${e.private_meet ? `<a class="btn ${e.program === "private" ? "btn-ink" : ""}" href="${esc(safeUrl(e.private_meet))}" target="_blank" rel="noopener">${t("joinPrivate")}</a>` : ""}` : ""}
       </article>`;
@@ -271,6 +295,65 @@
       </div>`).join("");
   }
 
+  /* ---- Propuestas de horario ---- */
+  const L = () => (lang === "en" ? "en-GB" : "es-ES");
+  const MAD = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Madrid", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const madOffset = (ms) => { const p = Object.fromEntries(MAD.formatToParts(new Date(ms)).map((x) => [x.type, x.value])); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - Math.floor(ms / 6e4) * 6e4; };
+  const madToMs = (local) => { const g = Date.parse(local + ":00Z"); let ms = g - madOffset(g); return g - madOffset(ms); };
+  const madToday = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
+  // Próxima fecha (hora de España) de un día de la semana y hora, para mostrarlo en la hora del alumno
+  const weeklyMs = (d, tm) => { let day = madToday(); for (let i = 0; i < 8; i++) { const wd = new Date(day + "T00:00:00Z").getUTCDay() || 7; if (wd === d && i > 0) break; day = new Date(Date.parse(day + "T00:00:00Z") + 864e5).toISOString().slice(0, 10); } return madToMs(`${day}T${tm}`); };
+  const wkLabel = (ms) => new Date(ms).toLocaleDateString(L(), { weekday: "long" });
+  const dayLabel = (ms) => new Date(ms).toLocaleDateString(L(), { weekday: "long", day: "numeric", month: "long" });
+  const hm = (ms) => new Date(ms).toLocaleTimeString(L(), { hour: "2-digit", minute: "2-digit" });
+  const propText = (p) => {
+    if (p.kind === "move") return `${dayLabel(madToMs(p.data.orig))} ${hm(madToMs(p.data.orig))} → ${dayLabel(madToMs(p.data.new_start))} ${hm(madToMs(p.data.new_start))}`;
+    return p.data.slots.map((x) => { const ms = weeklyMs(x.d, x.t); return `${wkLabel(ms)} ${hm(ms)}`; }).join(" · ");
+  };
+  function scheduleBlock() {
+    const privs = data.enrollments.filter((e) => e.private_n > 0);
+    const noGroup = data.enrollments.filter((e) => e.program !== "private" && !e.group);
+    if (!privs.length && !noGroup.length) return "";
+    const list = (props?.proposals || []).filter((p) => p.kind !== "availability").slice(0, 6);
+    const st = (p) => p.status === "pending" ? `<span class="p-st p-st-todo">${t("schPending")}</span>` : p.status === "accepted" ? `<span class="p-st p-st-done">${t("schAccepted")}</span>` : `<span class="p-st p-st-off">${t("schRejected")}</span>`;
+    let pick = "";
+    if (picker) {
+      const groups = new Map();
+      picker.options.forEach((o) => {
+        const ms = o.startMs ?? weeklyMs(o.d, o.t);
+        const k = picker.kind === "move" ? dayLabel(ms) : wkLabel(ms);
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push({ ...o, ms, key: o.start || `${o.d}|${o.t}` });
+      });
+      const help = picker.kind === "weekly" ? t("schPickWeekly", picker.perWeek) : picker.kind === "move" ? t("schPickMove") : t("schPickAvail");
+      pick = `
+        <div class="p-box p-picker">
+          <p>${esc(help)} <span class="muted small">(${esc(t("yourTime"))})</span></p>
+          ${picker.options.length ? [...groups.entries()].map(([g, os]) => `
+            <div class="p-tutday"><span class="p-tutd">${esc(g)}</span><div class="p-tutslots">${os.map((o) =>
+              `<button type="button" class="p-chip ${picker.sel.has(o.key) ? "is-on" : ""}" data-pick="${esc(o.key)}" aria-pressed="${picker.sel.has(o.key)}">${esc(hm(o.ms))}</button>`).join("")}</div></div>`).join("")
+            : `<p class="muted">${t("schNone")}</p>`}
+          ${picker.kind !== "availability" ? `<div style="margin-top:1rem"><label for="schNote">${t("schNote")}</label><textarea id="schNote" rows="2"></textarea></div>` : ""}
+          <p class="p-msg" id="schMsg" role="alert"></p>
+          <div class="btn-row p-row"><button type="button" class="btn btn-ink p-small" data-sch-send>${t("schSend")}</button><button type="button" class="btn p-small" data-sch-close>${t("schCancel")}</button></div>
+        </div>`;
+    }
+    return `
+      <section class="p-sec" id="horario">
+        <h2 class="p-h2">${t("schTitle")}</h2>
+        <p class="p-msg" id="schOk" role="status"></p>
+        <div class="btn-row p-row">
+          ${privs.map((e) => `<button type="button" class="btn p-small" data-sch="weekly" data-enr="${e.id}">${t("schWeekly")}</button>`).join("")}
+          ${noGroup.length ? `<button type="button" class="btn p-small" data-sch="availability">${t("schAvail")}</button>` : ""}
+        </div>
+        ${props?.availability?.length && noGroup.length ? `<p class="small muted">${t("schMyAvail")}: ${esc(props.availability.map((x) => { const ms = weeklyMs(x.d, x.t); return `${wkLabel(ms)} ${hm(ms)}`; }).join(" · "))}</p>` : ""}
+        ${pick}
+        ${list.length ? `<p class="p-lbl" style="margin-top:1.2rem">${t("schYour")}</p><ul class="p-next">${list.map((p) => `
+          <li><span>${esc(propText(p))}${p.reply ? `<br><span class="muted small">${esc(p.reply)}</span>` : ""}</span>
+            <span>${st(p)}${p.status === "pending" ? ` · <button type="button" class="link p-linkbtn" data-sch-withdraw="${p.id}">${t("schWithdraw")}</button>` : ""}</span></li>`).join("")}</ul>` : ""}
+      </section>`;
+  }
+
   function tutBlock() {
     if (!tut || !tut.enabled) return "";
     const L = lang === "en" ? "en-GB" : "es-ES";
@@ -310,9 +393,10 @@
         ${hasSlots ? `<p class="small muted">${t("yourTime")} (${esc(Intl.DateTimeFormat().resolvedOptions().timeZone || "")})</p>
         <ul class="p-next">${up.map((x) => `
           <li class="${x.status === "cancelled" ? "is-off" : ""}">
-            <span><strong>${esc(when(x.startMs))}</strong> · ${x.kind === "group" ? t("groupClass") : t("privClass")}</span>
+            <span><strong>${esc(when(x.startMs))}</strong> · ${x.kind === "group" ? t("groupClass") : x.kind === "tutoring" ? t("tutoringClass") : t("privClass")}</span>
             <span>${x.status === "cancelled" ? `<span class="p-st p-st-off">${t("cancelled")}</span>` : x.status === "moved" ? `<span class="p-st p-st-sent">${t("movedTag")}</span>` : ""}
-              ${x.status !== "cancelled" && x.meet ? `<a class="link" href="${esc(safeUrl(x.meet))}" target="_blank" rel="noopener">${t("join")}</a>` : ""}</span>
+              ${x.status !== "cancelled" && x.meet ? `<a class="link" href="${esc(safeUrl(x.meet))}" target="_blank" rel="noopener">${t("join")}</a>` : ""}
+              ${x.kind === "private" && x.status !== "cancelled" && x.startMs - Date.now() > 24 * 3600e3 ? ` · <button type="button" class="link p-linkbtn" data-sch="move" data-enr="${x.ref}" data-orig="${esc(x.orig)}">${t("schMove")}</button>` : ""}</span>
           </li>`).join("")}</ul>` : `<p class="muted">${t("noNext")}</p>`}
         ${data.googleInvites && hasSlots ? `<p class="small muted p-subcal">${esc(t("invites", me.email))}</p>` : ""}
         ${calUrl && hasSlots && !data.googleInvites ? `
@@ -340,6 +424,7 @@
         ${DATA.stripePortal ? `<p class="p-manage"><a class="link" href="${esc(safeUrl(DATA.stripePortal))}" target="_blank" rel="noopener">${t("manage")}</a><span class="muted small"> · ${t("manageHelp")}</span></p>` : ""}
       </section>
       ${nextBlock()}
+      ${scheduleBlock()}
       ${tutBlock()}
       <section class="p-sec">
         <h2 class="p-h2">${t("tasks")}${pending ? ` <span class="p-count">${pending}</span>` : ""}</h2>
@@ -364,8 +449,9 @@
   }
 
   async function loadDashboard() {
-    const [d, c, tt] = await Promise.all([api("/api/student"), api("/api/calendar").catch(() => ({})), api("/api/tutorias").catch(() => null)]);
-    data = d; calUrl = c.url || ""; tut = tt;
+    const [d, c, tt, pp] = await Promise.all([api("/api/student"), api("/api/calendar").catch(() => ({})), api("/api/tutorias").catch(() => null), api("/api/proposals").catch(() => null)]);
+    data = d; calUrl = c.url || ""; tut = tt; props = pp;
+    initChat();
     viewDashboard();
   }
 
@@ -382,6 +468,9 @@
     if (me && me.role === "admin" && !params.get("t")) { location.href = "/portal/admin/"; return; }
     if (me && !params.get("t")) {
       if (me.lang && !params.get("lang")) { lang = me.lang; document.documentElement.lang = lang; }
+      // Guarda la zona horaria del alumno para que los emails le digan las horas en su hora
+      const tzNow = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (tzNow && tzNow !== me.tz) api("/api/me", { method: "PUT", json: { tz: tzNow } }).catch(() => {});
       renderTools();
       try { await loadDashboard(); } catch { main.innerHTML = `<p>${t("error")}</p>`; }
       return;
@@ -400,6 +489,53 @@
   });
 
   main.addEventListener("click", async (e) => {
+    const sch = e.target.closest("[data-sch]"), pk = e.target.closest("[data-pick]");
+    if (sch) {
+      const kind = sch.dataset.sch, q = new URLSearchParams({ kind });
+      if (sch.dataset.enr) q.set("enr", sch.dataset.enr);
+      if (sch.dataset.orig) q.set("orig", sch.dataset.orig);
+      try {
+        const r = await api("/api/proposals/options?" + q);
+        const sel = new Set(kind === "availability" ? (props?.availability || []).map((x) => `${x.d}|${x.t}`) : []);
+        picker = { kind, enr: Number(sch.dataset.enr) || null, orig: sch.dataset.orig || null, options: r.options, perWeek: r.perWeek || 1, sel };
+        viewDashboard(); document.getElementById("horario")?.scrollIntoView({ block: "start" });
+      } catch { alert(t("error")); }
+      return;
+    }
+    if (pk && picker) {
+      const k = pk.dataset.pick;
+      if (picker.sel.has(k)) picker.sel.delete(k);
+      else {
+        const max = picker.kind === "weekly" ? picker.perWeek : picker.kind === "move" ? 1 : 15;
+        if (picker.sel.size >= max) { if (max === 1) picker.sel.clear(); else return; }
+        picker.sel.add(k);
+      }
+      main.querySelectorAll("[data-pick]").forEach((b) => { const on = picker.sel.has(b.dataset.pick); b.classList.toggle("is-on", on); b.setAttribute("aria-pressed", on); });
+      return;
+    }
+    if (e.target.closest("[data-sch-close]")) { picker = null; viewDashboard(); return; }
+    if (e.target.closest("[data-sch-withdraw]")) {
+      await api(`/api/proposals/${e.target.closest("[data-sch-withdraw]").dataset.schWithdraw}/cancel`, { method: "POST" }).catch(() => {});
+      props = await api("/api/proposals").catch(() => props); viewDashboard(); return;
+    }
+    if (e.target.closest("[data-sch-send]") && picker) {
+      const m = document.getElementById("schMsg");
+      const need = picker.kind === "weekly" ? picker.perWeek : 1;
+      if (picker.sel.size < need) return msg(m, picker.kind === "weekly" ? t("schPickWeekly", need) : picker.kind === "move" ? t("schPickMove") : t("schPickAvail"));
+      const keys = [...picker.sel];
+      const payload = { kind: picker.kind, enrollment_id: picker.enr, note: document.getElementById("schNote")?.value || "" };
+      if (picker.kind === "move") { payload.orig = picker.orig; payload.new_start = keys[0]; }
+      else payload.slots = keys.map((k) => { const [d, tm] = k.split("|"); return { d: Number(d), t: tm, m: picker.kind === "weekly" ? 50 : 60 }; });
+      try {
+        await api("/api/proposals", { method: "POST", json: payload });
+        const wasAvail = picker.kind === "availability";
+        picker = null; props = await api("/api/proposals").catch(() => props); viewDashboard();
+        msg(document.getElementById("schOk"), wasAvail ? t("schAvailSaved") : t("schSent"), true);
+        document.getElementById("horario")?.scrollIntoView({ block: "start" });
+        chatPoll(true);
+      } catch (err) { msg(m, err.code === "slot_taken" ? t("schTaken") : t("error")); }
+      return;
+    }
     const tb = e.target.closest("[data-tut-book]"), tc = e.target.closest("[data-tut-cancel]");
     if (tb || tc) {
       const L = lang === "en" ? "en-GB" : "es-ES";
@@ -462,6 +598,72 @@
       } catch (err) { msg(m, err.status === 401 ? t("badLogin") : t("error")); }
     }
   });
+
+  /* ---- Chat ---- */
+  let chatOn = false, chatLast = 0, chatMsgs = [], chatTimer = null, chatSeenByTeacher = 0, chatReady = false;
+  function initChat() {
+    if (chatReady || !me || me.role !== "student") return;
+    chatReady = true;
+    document.body.insertAdjacentHTML("beforeend", `
+      <button type="button" class="chat-fab" id="chatFab" aria-controls="chatPanel" aria-expanded="false"><span>${t("chat")}</span><span class="p-count" id="chatBadge" hidden></span></button>
+      <section class="chat-panel" id="chatPanel" hidden aria-label="${esc(t("chatTitle"))}">
+        <header><strong id="chatTitle">${esc(t("chatTitle"))}</strong><button type="button" class="chat-x" id="chatClose" aria-label="${esc(t("chatClose"))}">×</button></header>
+        <div class="chat-list" id="chatList" aria-live="polite"></div>
+        <form class="chat-form" id="chatForm"><textarea id="chatInput" rows="2" placeholder="${esc(t("chatPh"))}" aria-label="${esc(t("chatPh"))}"></textarea><button class="btn btn-ink p-small" type="submit">${t("chatSend")}</button></form>
+      </section>`);
+    document.getElementById("chatFab").addEventListener("click", () => toggleChat(true));
+    document.getElementById("chatClose").addEventListener("click", () => toggleChat(false));
+    document.getElementById("chatForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const i = document.getElementById("chatInput"), body = i.value.trim();
+      if (!body) return;
+      i.value = "";
+      try { await api("/api/chat", { method: "POST", json: { body } }); await chatPoll(true); } catch { i.value = body; }
+    });
+    document.getElementById("chatInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); document.getElementById("chatForm").requestSubmit(); } });
+    document.addEventListener("visibilitychange", () => schedule());
+    if (location.hash === "#chat") toggleChat(true); else chatPoll();
+  }
+  function toggleChat(open) {
+    chatOn = open;
+    document.getElementById("chatPanel").hidden = !open;
+    document.getElementById("chatFab").setAttribute("aria-expanded", open);
+    document.body.classList.toggle("chat-open", open);
+    if (open) { chatPoll(true); setTimeout(() => document.getElementById("chatInput").focus(), 50); }
+    schedule();
+  }
+  function schedule() {
+    clearTimeout(chatTimer);
+    if (document.hidden) return;
+    chatTimer = setTimeout(() => chatPoll(), chatOn ? 5000 : 45000);
+  }
+  async function chatPoll(force) {
+    try {
+      if (chatOn || force === true) {
+        const r = await api("/api/chat?after=" + chatLast);
+        if (r.messages.length) { chatMsgs.push(...r.messages); chatLast = r.messages.at(-1).id; }
+        chatSeenByTeacher = r.seenByOther || 0;
+        if (chatOn) renderChat();
+        badge(chatOn ? 0 : r.unread);
+      } else {
+        const r = await api("/api/chat/unread");
+        badge(r.unread);
+      }
+    } catch {}
+    schedule();
+  }
+  function badge(n) { const b = document.getElementById("chatBadge"); if (!b) return; b.hidden = !n; b.textContent = n || ""; }
+  function renderChat() {
+    const list = document.getElementById("chatList");
+    const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+    const lastMine = [...chatMsgs].reverse().find((x) => x.sender === "student");
+    list.innerHTML = chatMsgs.length ? chatMsgs.map((x) => `
+      <div class="chat-msg chat-${x.sender}">
+        <div class="chat-b">${richText(x.body)}</div>
+        <div class="chat-t">${x.sender === "teacher" ? esc(t("chatTeacher")) + " · " : ""}${esc(new Date(x.at).toLocaleString(L(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}${lastMine && x.id === lastMine.id && chatSeenByTeacher >= x.id ? " · " + esc(t("chatSeen")) : ""}</div>
+      </div>`).join("") : `<p class="muted small chat-empty">${t("chatEmpty")}</p>`;
+    if (atEnd || true) list.scrollTop = list.scrollHeight;
+  }
 
   document.documentElement.lang = lang;
   boot();

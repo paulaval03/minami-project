@@ -107,15 +107,13 @@ export function buildIcs(name, events) {
   return L.map(fold).join("\r\n") + "\r\n";
 }
 
-/* Packs de privadas: como mucho n clases por mes natural (las sobrantes, p. ej. la 5.ª semana, no se generan) */
+/* Packs de privadas: cada día de clase se da las 4 primeras semanas del mes (si un mes tiene un 5.º lunes, ese no).
+   Así un pack de 4 con un día a la semana son 4 clases, y uno de 8 con dos días son 8. Es la misma regla que se
+   manda a Google Calendar (mensual, «1.º, 2.º, 3.º y 4.º lunes»). */
 export function capPerMonth(list, n) {
   if (!n) return { kept: list, dropped: [] };
-  const count = new Map(), kept = [], dropped = [];
-  for (const x of [...list].sort((a, b) => a.orig.localeCompare(b.orig))) {
-    const mo = x.orig.slice(0, 7);
-    const c = count.get(mo) || 0;
-    if (c < n) { kept.push(x); count.set(mo, c + 1); } else dropped.push(x);
-  }
+  const kept = [], dropped = [];
+  for (const x of list) (Math.ceil(Number(x.orig.slice(8, 10)) / 7) <= 4 ? kept : dropped).push(x);
   return { kept, dropped };
 }
 

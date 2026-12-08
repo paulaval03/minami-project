@@ -88,10 +88,10 @@
   async function refresh() { S = await api("/api/admin/overview"); }
 
   function shell(inner) {
-    const tabs = [["alumnos", "Alumnos"], ["grupos", "Grupos"], ["materiales", "Materiales"], ["tareas", "Tareas"], ["calendario", "Calendario"], ["ajustes", "Ajustes"]];
+    const tabs = [["alumnos", "Alumnos"], ["mensajes", "Mensajes"], ["grupos", "Grupos"], ["materiales", "Materiales"], ["tareas", "Tareas"], ["calendario", "Calendario"], ["ajustes", "Ajustes"]];
     main.innerHTML = `
       <nav class="p-tabs" aria-label="Secciones">
-        ${tabs.map(([k, l]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ""}>${l}${k === "tareas" && S.pending ? ` <span class="p-count">${S.pending}</span>` : ""}</button>`).join("")}
+        ${tabs.map(([k, l]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ""}>${l}${k === "tareas" && S.pending ? ` <span class="p-count">${S.pending}</span>` : ""}${k === "alumnos" && S.proposals?.length ? ` <span class="p-count">${S.proposals.length}</span>` : ""}${k === "mensajes" ? ` <span class="p-count" id="msgBadge" ${S.unreadChat ? "" : "hidden"}>${S.unreadChat || ""}</span>` : ""}</button>`).join("")}
       </nav>
       <div id="pane">${inner}</div>`;
   }
@@ -101,6 +101,7 @@
     try { sessionStorage.setItem("mp-tab", k); } catch {}
     if (k === "alumnos") return shell(openStudent ? studentDetail(openStudent) : studentsList());
     if (k === "grupos") return shell(groupsPane());
+    if (k === "mensajes") { const r = await api("/api/admin/chats"); threads = r.chats; shell(chatPane()); if (chatUser) loadConv(true); return; }
     if (k === "ajustes") return shell(settingsPane());
     if (k === "calendario") { const r = await api("/api/admin/sessions" + (calFrom ? "?from=" + calFrom : "")); return shell(calendarPane(r)); }
     if (k === "materiales") { const r = await api("/api/admin/materials"); return shell(materialsPane(r.materials)); }
@@ -136,8 +137,15 @@
       </div>`;
   }
 
+  const propsBox = (list) => list.length ? `
+      <section class="p-sec"><h2 class="p-h2">Propuestas de horario <span class="p-count">${list.length}</span></h2>
+        ${list.map((p) => `<div class="p-prop"><span><strong>${esc(p.name)}</strong> · ${esc(p.text)}${p.note ? `<br><span class="muted small">Nota: ${esc(p.note)}</span>` : ""}</span>
+          <span class="btn-row p-row"><button type="button" class="btn btn-ink p-small" data-prop-accept="${p.id}">Aceptar</button><button type="button" class="btn p-small" data-prop-reject="${p.id}">Rechazar</button><button type="button" class="link p-linkbtn" data-open-chat="${p.user_id}">Chat</button></span></div>`).join("")}
+        <p class="small muted">Al aceptar, el horario o el cambio se aplican solos al calendario y al de Google, y el alumno lo ve en el chat. Al rechazar puedes escribirle el motivo.</p>
+      </section>` : "";
   function studentsList() {
     return `
+      ${propsBox(S.proposals || [])}
       ${inviteBox(lastInvite)}
       <section class="p-sec">
         <h2 class="p-h2">Nuevo alumno</h2>
@@ -214,7 +222,10 @@
     const enr = S.enrollments.filter((e) => e.user_id === id);
     return `
       <p><button type="button" class="back" data-back>← Todos los alumnos</button></p>
-      <h2 class="p-h2">${esc(s.learner || s.name)} ${stateOf(s)}</h2>
+      <h2 class="p-h2">${esc(s.learner || s.name)} ${stateOf(s)} <button type="button" class="btn p-small" data-open-chat="${id}">Chat</button></h2>
+      ${propsBox((S.proposals || []).filter((p) => p.user_id === id))}
+      ${s.tz && s.tz !== "Europe/Madrid" ? `<p class="muted">Zona horaria: <strong>${esc(s.tz.replace(/_/g, " "))}</strong>${(() => { try { const now = new Date(), off = (z) => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: z, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(now).map((x) => [x.type, x.value])); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute); }; const h = Math.round((off(s.tz) - off("Europe/Madrid")) / 36e5 * 2) / 2; return h ? ` · ${Math.abs(h)} h ${h > 0 ? "más" : "menos"} que en España (ahora son las ${new Date().toLocaleTimeString("es-ES", { timeZone: s.tz, hour: "2-digit", minute: "2-digit" })})` : " · misma hora que España"; } catch { return ""; } })()}</p>` : ""}
+      ${(() => { const av = parseSl(s.availability); return av.length ? `<p><strong>Disponibilidad para grupo:</strong> ${esc(av.map((x) => `${DAYN[x.d]} ${x.t}`).join(" · "))} <span class="muted small">(hora de España)</span></p>` : ""; })()}
       ${s.learner ? `<p class="muted">Cuenta de ${esc(s.name)} (padre/madre/tutor). ${s.consent_at ? `Autorización dada el ${esc(fmtDate(s.consent_at, "es"))}.` : "Aún no ha dado la autorización (se pide al activar la cuenta)."}</p>` : ""}
       ${inviteBox(lastInvite && lastInvite.id === id ? lastInvite : null)}
       <section class="p-sec">
@@ -242,6 +253,70 @@
         </form>
       </section>`;
   }
+
+  /* --- Mensajes --- */
+  let threads = [], chatUser = null, convLast = 0, conv = [], convSeen = 0, convTimer = null;
+  function chatPane() {
+    const cur = threads.find((x) => x.user_id === chatUser);
+    return `
+      <div class="adm-chat">
+        <nav class="adm-threads" aria-label="Conversaciones">
+          ${threads.filter((x) => x.last_at || x.user_id === chatUser || x.active).map((x) => `
+            <button type="button" class="adm-thread" data-thread="${x.user_id}" ${x.user_id === chatUser ? 'aria-current="true"' : ""}>
+              <strong>${esc(x.learner || x.name)}</strong>${x.unread ? ` <span class="p-count">${x.unread}</span>` : ""}
+              <span class="muted small">${x.last ? esc((x.last_sender === "teacher" ? "Tú: " : "") + x.last) : "Sin mensajes"}</span>
+            </button>`).join("") || `<p class="muted" style="padding:1rem">Aún no hay alumnos.</p>`}
+        </nav>
+        <section class="adm-conv">
+          ${cur ? `
+            <header style="padding:.8rem 1rem;border-bottom:1px solid var(--line)"><strong>${esc(cur.learner || cur.name)}</strong></header>
+            <div class="chat-list" id="convList"></div>
+            <form class="chat-form" id="convForm"><textarea id="convInput" rows="2" placeholder="Escribe una respuesta…"></textarea><button class="btn btn-ink p-small" type="submit">Enviar</button></form>`
+          : `<p class="muted" style="margin:auto;padding:2rem">Elige una conversación.</p>`}
+        </section>
+      </div>`;
+  }
+  async function loadConv(reset) {
+    clearTimeout(convTimer);
+    if (tab !== "mensajes" || !chatUser) return;
+    if (reset) { convLast = 0; conv = []; }
+    try {
+      const r = await api(`/api/admin/chat/${chatUser}?after=${convLast}`);
+      if (r.messages.length) { conv.push(...r.messages); convLast = r.messages.at(-1).id; }
+      convSeen = r.seenByOther || 0;
+      const list = document.getElementById("convList");
+      if (list) {
+        const lastMine = [...conv].reverse().find((x) => x.sender === "teacher");
+        list.innerHTML = conv.length ? conv.map((x) => `<div class="chat-msg chat-${x.sender}"><div class="chat-b">${richText(x.body)}</div>
+          <div class="chat-t">${esc(new Date(x.at).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}${lastMine && x.id === lastMine.id && convSeen >= x.id ? " · Visto" : ""}</div></div>`).join("")
+          : `<p class="muted small chat-empty">Todavía no hay mensajes. Escríbele tú el primero.</p>`;
+        list.scrollTop = list.scrollHeight;
+      }
+      if (r.messages.length) {
+        const th = threads.find((x) => x.user_id === chatUser); if (th) th.unread = 0;
+        main.querySelector(`[data-thread="${chatUser}"] .p-count`)?.remove();
+        const left = threads.reduce((a, x) => a + (x.unread || 0), 0), b = document.getElementById("msgBadge");
+        if (b) { b.hidden = !left; b.textContent = left || ""; }
+        S.unreadChat = left;
+      }
+    } catch {}
+    if (!document.hidden) convTimer = setTimeout(() => loadConv(), 5000);
+  }
+  // Contador de mensajes sin leer, aunque estés en otra pestaña
+  setInterval(async () => {
+    if (document.hidden || !S.students) return;
+    try {
+      const r = await api("/api/admin/chats");
+      threads = r.chats;
+      const n = r.chats.reduce((a, x) => a + (x.user_id === chatUser && tab === "mensajes" ? 0 : x.unread), 0);
+      const b = document.getElementById("msgBadge"); if (b) { b.hidden = !n; b.textContent = n || ""; }
+      if (tab === "mensajes") main.querySelectorAll("[data-thread]").forEach((el) => {
+        const th = threads.find((x) => x.user_id === Number(el.dataset.thread));
+        const c = el.querySelector(".p-count");
+        if (th && th.unread && th.user_id !== chatUser && !c) el.querySelector("strong").insertAdjacentHTML("afterend", ` <span class="p-count">${th.unread}</span>`);
+      });
+    } catch {}
+  }, 30000);
 
   /* --- Calendario --- */
   let calFrom = null, moving = null;
@@ -507,11 +582,26 @@
     syncForm(f);
   });
 
+  main.addEventListener("keydown", (e) => {
+    if (e.target.id === "convInput" && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.target.form.requestSubmit(); }
+  });
+
   main.addEventListener("click", async (e) => {
     const b = e.target.closest("button, a");
     if (!b) return;
     const d = b.dataset;
     try {
+      if (d.thread) { chatUser = Number(d.thread); shell(chatPane()); document.getElementById("msgBadge")?.setAttribute("hidden", ""); return loadConv(true); }
+      if (d.openChat) { chatUser = Number(d.openChat); openStudent = null; await refresh(); return show("mensajes"); }
+      if (d.propAccept || d.propReject) {
+        const pid = d.propAccept || d.propReject;
+        let reply = "";
+        if (d.propReject) { reply = prompt("Motivo o alternativa para el alumno (opcional):", ""); if (reply === null) return; }
+        else if (!confirm("¿Aceptar esta propuesta? Se aplicará al calendario y se avisará al alumno.")) return;
+        try { await api(`/api/admin/proposals/${pid}`, { method: "POST", json: { action: d.propAccept ? "accept" : "reject", reply } }); }
+        catch (err) { alert(err.code === "slot_taken" ? "Ese hueco ya no está libre (otra clase lo ocupa). Recházala y proponle otro por el chat." : errText(err)); }
+        await refresh(); return show("alumnos");
+      }
       if (d.tab) { openStudent = null; openTask = null; editGroup = null; editTask = null; lastInvite = null; calFrom = null; moving = null; await refresh(); return show(d.tab); }
       if ("gconnect" in d) { const r = await api("/api/admin/google/connect", { method: "POST" }); location.href = r.url; return; }
       if ("gdisconnect" in d) {
@@ -600,6 +690,12 @@
         }
         await api(f.dataset.enr ? `/api/admin/enrollments/${f.dataset.enr}` : "/api/admin/enrollments", { method: f.dataset.enr ? "PUT" : "POST", json: payload });
         await refresh(); return show("alumnos");
+      }
+      if (f.id === "convForm") {
+        const i = document.getElementById("convInput"), body = i.value.trim();
+        if (!body) { btn.disabled = false; return; }
+        await api(`/api/admin/chat/${chatUser}`, { method: "POST", json: { body } });
+        i.value = ""; btn.disabled = false; return loadConv();
       }
       if (f.classList.contains("p-move")) {
         const [src, ref, orig] = f.dataset.key.split("|");

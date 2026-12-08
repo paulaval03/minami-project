@@ -142,10 +142,10 @@ async function describeSource(env, src, ref, origin, titleFor) {
     return { slots: parseSlots(g.slots), start: g.start_date || null, end: g.end_date || null, meet: g.meet_url || "",
       title: titleFor({ kind: "group", group: g, program: g.program }), attendees: results.map((r) => r.email), row: g };
   }
-  const e = await env.DB.prepare(`SELECT e.*, u.email, u.name AS u_name, u.learner, u.active AS u_active FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.id = ?`).bind(ref).first();
+  const e = await env.DB.prepare(`SELECT e.*, u.email, u.name AS u_name, u.learner, u.lang, u.active AS u_active FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.id = ?`).bind(ref).first();
   if (!e || !e.private_n || !e.u_active) return null;
   return { slots: parseSlots(e.private_slots), start: e.private_start || new Date(e.created_at).toISOString().slice(0, 10), end: null, meet: e.private_meet || "",
-    title: titleFor({ kind: "private", who: e.learner || e.u_name, program: e.program }), attendees: [e.email], row: e, n: e.private_n };
+    title: titleFor({ kind: "private", who: e.learner || e.u_name, program: e.program, lang: e.lang }), attendees: [e.email], row: e, n: e.private_n };
 }
 
 /* Sincroniza una fuente (g = grupo, e = privadas de una matrícula). Devuelve el número de llamadas hechas.
@@ -168,25 +168,16 @@ async function syncSourceLocked(env, src, ref, origin, titleFor) {
   const { results: have } = await env.DB.prepare(`SELECT * FROM gcal_events WHERE src = ? AND ref_id = ?`).bind(src, ref).all();
   const today = todayMadrid();
   const from = want ? (want.start && want.start > today ? want.start : today) : today;
-  const description = (meet) => [meet ? `Google Meet: ${meet}` : "", `Área de alumnos / Student area: ${origin}/portal/`].filter(Boolean).join("\n");
-  const structure = (s) => JSON.stringify({ d: s.d, t: s.t, m: s.m, end: want?.end || null, start: want?.start || null });
+  const description = () => `${origin.replace(/^https?:\/\//, "")}/portal`;
+  const structure = (s) => JSON.stringify({ d: s.d, t: s.t, m: s.m, end: want?.end || null, start: want?.start || null, rule: src === "e" ? "m4" : "w" });
   const wantSlots = new Map((want ? want.slots : []).map((s) => [`${s.d}-${s.t}`, s]));
-  // Privadas: fechas que sobran del pack mensual (p. ej. la 5.ª semana), excluidas de la serie durante 2 años
-  const exdates = new Map();
-  if (want && src === "e" && want.n) {
-    const fromM = from.slice(0, 8) + "01", to = addDays(today, 730);
-    const all = expand({ src, ref, slots: want.slots, start: want.start, end: null, from: fromM, to, changes: null });
-    for (const x of capPerMonth(all, want.n).dropped) {
-      const k = `${isoWeekday(x.orig.slice(0, 10))}-${x.orig.slice(11)}`;
-      if (!exdates.has(k)) exdates.set(k, []);
-      exdates.get(k).push(x.orig.replace(/[-:]/g, "") + "00");
-    }
-  }
-  const recurrence = (key, s, day) => {
-    const r = [`RRULE:FREQ=WEEKLY;BYDAY=${BYDAY[s.d]}${want.end ? `;UNTIL=${compactUtc(madridToUtc(want.end + "T23:59"))}` : ""}`];
-    const ex = (exdates.get(key) || []).filter((x) => x >= day.replace(/-/g, ""));
-    if (ex.length) r.push(`EXDATE;TZID=${TZ}:${ex.join(",")}`);
-    return r;
+  // Privadas: serie mensual con las 4 primeras semanas (sin la 5.ª), igual que el portal
+  const monthly = src === "e";
+  const recurrence = (key, s) => {
+    const until = want.end ? `;UNTIL=${compactUtc(madridToUtc(want.end + "T23:59"))}` : "";
+    return monthly
+      ? [`RRULE:FREQ=MONTHLY;BYDAY=${[1, 2, 3, 4].map((k) => k + BYDAY[s.d]).join(",")}${until}`]
+      : [`RRULE:FREQ=WEEKLY;BYDAY=${BYDAY[s.d]}${until}`];
   };
   let calls = 0;
 
@@ -206,34 +197,34 @@ async function syncSourceLocked(env, src, ref, origin, titleFor) {
   let meet = want.meet;
   for (const [key, s] of wantSlots) {
     const body = {
-      summary: want.title, description: description(meet), location: meet || undefined,
+      summary: want.title, description: description(),
       attendees: want.attendees.map((email) => ({ email })),
       guestsCanSeeOtherGuests: false, guestsCanInviteOthers: false, guestsCanModify: false
     };
     const h = kept.get(key);
-    const light = JSON.stringify({ title: want.title, meet, attendees: want.attendees, ex: exdates.get(key) || [] });
+    const light = JSON.stringify({ title: want.title, meet, attendees: want.attendees, desc: 2 });
     if (h) {
       const old = JSON.parse(h.spec || "{}");
       if (old.light !== light) {
-        const oldEx = (() => { try { return JSON.parse(old.light || "{}").ex || []; } catch { return []; } })();
-        const exChanged = JSON.stringify(oldEx) !== JSON.stringify(exdates.get(key) || []);
         const patch = { ...body };
-        if (exChanged) patch.recurrence = recurrence(key, s, old.day || from);
         await gfetch(env, `/${h.event_id}?sendUpdates=all`, { method: "PATCH", body: JSON.stringify(patch) }); calls++;
         await env.DB.prepare(`UPDATE gcal_events SET spec = ? WHERE src = ? AND ref_id = ? AND slot = ?`).bind(JSON.stringify({ structure: structure(s), light, day: old.day }), src, ref, key).run();
       }
       continue;
     }
-    const day = firstDate(from, s.d);
+    let day = firstDate(from, s.d);
+    while (monthly && Math.ceil(Number(day.slice(8, 10)) / 7) > 4) day = addDays(day, 7);
     if (want.end && day > want.end) continue;
     const id = randomId();
     const ev = {
       id, ...body,
       start: { dateTime: `${day}T${s.t}:00`, timeZone: TZ }, end: { dateTime: `${day}T${addMinutes(s.t, s.m)}:00`, timeZone: TZ },
-      recurrence: recurrence(key, s, day),
+      recurrence: recurrence(key, s),
       reminders: { useDefault: true }
     };
+    // Sin enlace propio: Google crea el Meet (sale como botón). Con enlace propio: va en «Ubicación»
     if (!meet) ev.conferenceData = { createRequest: { requestId: id, conferenceSolutionKey: { type: "hangoutsMeet" } } };
+    else ev.location = meet;
     const created = await gfetch(env, `?sendUpdates=all&conferenceDataVersion=1`, { method: "POST", body: JSON.stringify(ev) }); calls++;
     // Si Google ha creado el Meet, se guarda como enlace fijo de la clase
     if (!meet && created.hangoutLink) {
@@ -242,7 +233,7 @@ async function syncSourceLocked(env, src, ref, origin, titleFor) {
       else await env.DB.prepare(`UPDATE enrollments SET private_meet = ? WHERE id = ? AND (private_meet IS NULL OR private_meet = '')`).bind(meet, ref).run();
     }
     await env.DB.prepare(`INSERT INTO gcal_events (src, ref_id, slot, event_id, spec) VALUES (?, ?, ?, ?, ?)`)
-      .bind(src, ref, key, id, JSON.stringify({ structure: structure(s), day, light: JSON.stringify({ title: want.title, meet, attendees: want.attendees, ex: exdates.get(key) || [] }) })).run();
+      .bind(src, ref, key, id, JSON.stringify({ structure: structure(s), day, light: JSON.stringify({ title: want.title, meet, attendees: want.attendees, desc: 2 }) })).run();
     // Volver a aplicar las clases sueltas canceladas o movidas de esta serie
     const { results: ch } = await env.DB.prepare(`SELECT * FROM session_changes WHERE src = ? AND ref_id = ? AND orig >= ?`).bind(src, ref, day).all();
     for (const c of ch) {
@@ -296,7 +287,7 @@ export async function recordError(env, e) { await setS(env, "google_error", e ? 
 export async function createBookingEvent(env, { start, minutes, email, title, origin }) {
   const id = randomId();
   return gfetch(env, `?sendUpdates=all&conferenceDataVersion=1`, { method: "POST", body: JSON.stringify({
-    id, summary: title, description: `Tutoría individual / One-to-one tutorial\nÁrea de alumnos / Student area: ${origin}/portal/`,
+    id, summary: title, description: `${origin.replace(/^https?:\/\//, "")}/portal`,
     start: { dateTime: `${start}:00`, timeZone: TZ }, end: { dateTime: `${start.slice(0, 10)}T${addMinutes(start.slice(11), minutes)}:00`, timeZone: TZ },
     attendees: [{ email }], guestsCanSeeOtherGuests: false, guestsCanInviteOthers: false, guestsCanModify: false,
     conferenceData: { createRequest: { requestId: id, conferenceSolutionKey: { type: "hangoutsMeet" } } }, reminders: { useDefault: true }

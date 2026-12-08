@@ -37,13 +37,20 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS bookings (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, start TEXT NOT NULL,
      minutes INTEGER NOT NULL DEFAULT 30, status TEXT NOT NULL DEFAULT 'booked', cancelled_by TEXT, gcal_id TEXT, meet TEXT, created_at INTEGER NOT NULL)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS ux_book_start ON bookings(start) WHERE status = 'booked'`,
+  `CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, sender TEXT NOT NULL,
+     body TEXT NOT NULL, body_es TEXT, created_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS ix_msg_user ON messages(user_id, id)`,
+  `CREATE TABLE IF NOT EXISTS chat_state (user_id INTEGER PRIMARY KEY, teacher_seen INTEGER NOT NULL DEFAULT 0, student_seen INTEGER NOT NULL DEFAULT 0,
+     teacher_mailed_at INTEGER NOT NULL DEFAULT 0, student_mailed_at INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS proposals (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, enrollment_id INTEGER, kind TEXT NOT NULL,
+     data TEXT NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'pending', reply TEXT, created_at INTEGER NOT NULL, decided_at INTEGER)`,
   `CREATE INDEX IF NOT EXISTS ix_enr_user ON enrollments(user_id)`,
   `CREATE INDEX IF NOT EXISTS ix_sess_user ON sessions(user_id)`,
   `CREATE INDEX IF NOT EXISTS ix_fail ON login_fails(email, ts)`
 ];
 // Columnas añadidas después de la primera versión (se crean solas en bases ya existentes)
 const COLUMNS = {
-  users: { learner: "TEXT", consent_at: "INTEGER", stripe_customer: "TEXT", cal_token: "TEXT" },
+  users: { learner: "TEXT", consent_at: "INTEGER", stripe_customer: "TEXT", cal_token: "TEXT", availability: "TEXT", tz: "TEXT" },
   enrollments: { current_unit: "INTEGER", stripe_sub: "TEXT", private_slots: "TEXT", private_start: "TEXT" },
   groups_: { slots: "TEXT", end_date: "TEXT" }
 };
@@ -122,7 +129,7 @@ async function currentUser(req, env) {
   const tok = readCookie(req, SESSION_COOKIE);
   if (!tok) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.email, u.name, u.role, u.lang, u.active, u.learner, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`
+    `SELECT u.id, u.email, u.name, u.role, u.lang, u.active, u.learner, u.tz, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`
   ).bind(await sha256(tok)).first();
   if (!row || row.expires_at < now() || !row.active) return null;
   return row;
@@ -141,7 +148,7 @@ async function newInvite(env, userId) {
   ]);
   return tok;
 }
-const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, lang: u.lang, learner: u.learner || "" });
+const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, lang: u.lang, learner: u.learner || "", tz: u.tz || "" });
 
 /* ---------- Archivos (KV) ---------- */
 async function putFile(req, env, key) {
@@ -338,17 +345,37 @@ async function calendarFeed(env, url, token) {
   const name = teacher ? "MINAMI · Clases" : (u.learner ? `MINAMI · ${u.learner}` : (en ? "MINAMI · My classes" : "MINAMI · Mis clases"));
   return new Response(buildIcs(name, events), { headers: { "content-type": "text/calendar; charset=utf-8", "cache-control": "no-store", "content-disposition": "inline; filename=minami.ics" } });
 }
-const fmtWhen = (local, lang) => {
-  const d = new Date(local + ":00Z");
-  return d.toLocaleDateString(lang === "en" ? "en-GB" : "es-ES", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }) + (lang === "en" ? ` at ${local.slice(11)} (Spain time)` : ` a las ${local.slice(11)} (hora de España)`);
-};
-MAIL.session = (lang, name, status, orig, moved) => {
+/* Una fecha y hora de clase (en hora de España) contada en la zona horaria del alumno, si es otra */
+const tzCity = (tz) => (tz.split("/").pop() || tz).replace(/_/g, " ");
+function tzWhen(local, lang, tz) {
+  const en = lang === "en", L = en ? "en-GB" : "es-ES";
+  if (!tz || tz === "Europe/Madrid") {
+    return new Date(local + ":00Z").toLocaleDateString(L, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }) + (en ? ` at ${local.slice(11)} (Spain time)` : ` a las ${local.slice(11)} (hora de España)`);
+  }
+  const ms = madridToUtc(local);
+  const day = new Date(ms).toLocaleDateString(L, { weekday: "long", day: "numeric", month: "long", timeZone: tz });
+  const hm = new Date(ms).toLocaleTimeString(L, { hour: "2-digit", minute: "2-digit", timeZone: tz });
+  return en ? `${day} at ${hm} your time (${tzCity(tz)}), ${local.slice(11)} in Spain` : `${day} a las ${hm} en tu hora (${tzCity(tz)}), ${local.slice(11)} en España`;
+}
+/* Un horario semanal (días y horas de España) contado en la zona horaria del alumno */
+function tzSlots(slots, lang, tz) {
+  const en = lang === "en", L = en ? "en-GB" : "es-ES";
+  if (!tz || tz === "Europe/Madrid") return slots.map((x) => `${(en ? DAYS_EN : DAYS_ES)[x.d]} ${x.t}`).join(en ? " and " : " y ") + (en ? " (Spain time)" : " (hora de España)");
+  const today = todayMadrid();
+  return slots.map((x) => {
+    let day = today; for (let i = 0; i < 7 && (new Date(day + "T00:00:00Z").getUTCDay() || 7) !== x.d; i++) day = isoDay(Date.parse(day) + 864e5);
+    const ms = madridToUtc(`${day}T${x.t}`);
+    return new Date(ms).toLocaleString(L, { weekday: "long", hour: "2-digit", minute: "2-digit", timeZone: tz });
+  }).join(en ? " and " : " y ") + (en ? ` your time (${tzCity(tz)})` : ` en tu hora (${tzCity(tz)})`);
+}
+const fmtWhen = (local, lang, tz) => tzWhen(local, lang, tz);
+MAIL.session = (lang, name, status, orig, moved, tz) => {
   const en = lang === "en";
   const lines = status === "cancelled"
-    ? [en ? `Hi ${name},` : `Hola, ${name}:`, en ? `The class on ${fmtWhen(orig, lang)} is cancelled.` : `La clase del ${fmtWhen(orig, lang)} queda cancelada.`]
+    ? [en ? `Hi ${name},` : `Hola, ${name}:`, en ? `The class on ${fmtWhen(orig, lang, tz)} is cancelled.` : `La clase del ${fmtWhen(orig, lang, tz)} queda cancelada.`]
     : status === "moved"
-      ? [en ? `Hi ${name},` : `Hola, ${name}:`, en ? `The class on ${fmtWhen(orig, lang)} has been moved to ${fmtWhen(moved, lang)}.` : `La clase del ${fmtWhen(orig, lang)} se ha cambiado al ${fmtWhen(moved, lang)}.`]
-      : [en ? `Hi ${name},` : `Hola, ${name}:`, en ? `The class on ${fmtWhen(orig, lang)} goes ahead as usual.` : `La clase del ${fmtWhen(orig, lang)} se mantiene en su horario de siempre.`];
+      ? [en ? `Hi ${name},` : `Hola, ${name}:`, en ? `The class on ${fmtWhen(orig, lang, tz)} has been moved to ${fmtWhen(moved, lang, tz)}.` : `La clase del ${fmtWhen(orig, lang, tz)} se ha cambiado al ${fmtWhen(moved, lang, tz)}.`]
+      : [en ? `Hi ${name},` : `Hola, ${name}:`, en ? `The class on ${fmtWhen(orig, lang, tz)} goes ahead as usual.` : `La clase del ${fmtWhen(orig, lang, tz)} se mantiene en su horario de siempre.`];
   return { subject: status === "cancelled" ? (en ? "Class cancelled" : "Clase cancelada") : status === "moved" ? (en ? "Class rescheduled" : "Cambio de hora de clase") : (en ? "Class back on" : "Clase restablecida"), lines };
 };
 
@@ -378,18 +405,115 @@ async function cancelBooking(env, ctx, url, b, by) {
   await env.DB.prepare(`UPDATE bookings SET status = 'cancelled', cancelled_by = ? WHERE id = ?`).bind(by, b.id).run();
   if (b.gcal_id) ctx.waitUntil(deleteBookingEvent(env, b.gcal_id).catch((e) => recordError(env, e)));
 }
-MAIL.tutoring = (lang, name, kind, start, meet) => {
+MAIL.tutoring = (lang, name, kind, start, meet, tz) => {
   const en = lang === "en";
-  const when = new Date(start + ":00Z").toLocaleDateString(en ? "en-GB" : "es-ES", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }) + (en ? ` at ${start.slice(11)} (Spain time)` : ` a las ${start.slice(11)} (hora de España)`);
+  const when = tzWhen(start, lang, tz);
   if (kind === "booked") return { subject: en ? "Tutorial booked" : "Tutoría reservada", lines: [en ? `Hi ${name},` : `Hola, ${name}:`, en ? `Your 30-minute tutorial is booked for ${when}.` : `Tu tutoría de 30 minutos está reservada para el ${when}.`, meet ? `Google Meet: ${meet}` : (en ? "You'll find the class link in your student area." : "Tienes el enlace en tu área de alumno.")] };
   return { subject: en ? "Tutorial cancelled" : "Tutoría cancelada", lines: [en ? `Hi ${name},` : `Hola, ${name}:`, en ? `Your teacher has cancelled the tutorial on ${when}. It doesn't count towards your monthly tutorials: you can book another one in your student area.` : `Tu profesora ha cancelado la tutoría del ${when}. No cuenta para tus tutorías del mes: puedes reservar otra en tu área de alumno.`] };
 };
 
+/* ---------- Chat profesora–alumno ---------- */
+const CHAT_MAIL_GAP = 30 * 60e3; // como mucho un email de aviso cada 30 min por conversación
+async function chatState(env, userId) {
+  await env.DB.prepare(`INSERT OR IGNORE INTO chat_state (user_id) VALUES (?)`).bind(userId).run();
+  return env.DB.prepare(`SELECT * FROM chat_state WHERE user_id = ?`).bind(userId).first();
+}
+async function addMessage(env, ctx, url, userId, sender, body, bodyEs, mailStudent = true, forceMail = false) {
+  const r = await env.DB.prepare(`INSERT INTO messages (user_id, sender, body, body_es, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id, created_at`)
+    .bind(userId, sender, body, bodyEs || null, now()).first();
+  const st = await chatState(env, userId);
+  if (sender === "student") {
+    await env.DB.prepare(`UPDATE chat_state SET student_seen = ? WHERE user_id = ?`).bind(r.id, userId).run();
+    if (now() - st.teacher_mailed_at > CHAT_MAIL_GAP && mailEnabled(env)) {
+      await env.DB.prepare(`UPDATE chat_state SET teacher_mailed_at = ? WHERE user_id = ?`).bind(now(), userId).run();
+      const u = await env.DB.prepare(`SELECT name, learner FROM users WHERE id = ?`).bind(userId).first();
+      ctx.waitUntil(notifyTeacher(env, `Mensaje de ${u.learner || u.name}`, [`${u.name}${u.learner ? ` (${u.learner})` : ""} te ha escrito:`, body.slice(0, 500)], url.origin));
+    }
+  } else {
+    if (sender === "teacher") await env.DB.prepare(`UPDATE chat_state SET teacher_seen = ? WHERE user_id = ?`).bind(r.id, userId).run();
+    if (sender === "system" && !mailStudent) await env.DB.prepare(`UPDATE chat_state SET student_seen = ? WHERE user_id = ?`).bind(r.id, userId).run();
+    if (mailStudent && (forceMail || now() - st.student_mailed_at > CHAT_MAIL_GAP) && mailEnabled(env)) {
+      await env.DB.prepare(`UPDATE chat_state SET student_mailed_at = ? WHERE user_id = ?`).bind(now(), userId).run();
+      const u = await env.DB.prepare(`SELECT * FROM users WHERE id = ? AND active = 1 AND pw IS NOT NULL`).bind(userId).first();
+      if (u) ctx.waitUntil(sendMail(env, { to: u.email, name: u.name, ...MAIL.chat(u.lang, firstName(u), body), button: { label: u.lang === "en" ? "Open the chat" : "Abrir el chat", url: portalUrl(url.origin, u.lang) + "#chat" } }));
+    }
+  }
+  return r.id;
+}
+MAIL.chat = (lang, name, body) => lang === "en"
+  ? { subject: "New message from your teacher", lines: [`Hi ${name},`, "You have a new message in your student area:", body.slice(0, 500)] }
+  : { subject: "Nuevo mensaje de tu profesora", lines: [`Hola, ${name}:`, "Tienes un mensaje nuevo en tu área de alumno:", body.slice(0, 500)] };
+async function readChat(env, userId, after, viewer) {
+  const { results } = await env.DB.prepare(`SELECT id, sender, body, body_es, created_at FROM messages WHERE user_id = ? AND id > ? ORDER BY id LIMIT 300`).bind(userId, after || 0).all();
+  const st = await chatState(env, userId);
+  const last = results.length ? results.at(-1).id : 0;
+  if (last) await env.DB.prepare(`UPDATE chat_state SET ${viewer === "teacher" ? "teacher_seen" : "student_seen"} = MAX(${viewer === "teacher" ? "teacher_seen" : "student_seen"}, ?) WHERE user_id = ?`).bind(last, userId).run();
+  return {
+    messages: results.map((x) => ({ id: x.id, sender: x.sender, body: viewer === "teacher" && x.body_es ? x.body_es : x.body, at: x.created_at })),
+    seenByOther: viewer === "teacher" ? st.student_seen : st.teacher_seen
+  };
+}
+
+/* ---------- Propuestas de horario ---------- */
+const WORK = { from: 8 * 60, to: 22 * 60, days: [1, 2, 3, 4, 5], step: 60 };
+const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+const fromMin = (x) => `${String(Math.floor(x / 60)).padStart(2, "0")}:${String(x % 60).padStart(2, "0")}`;
+// Horario fijo semanal ya ocupado (grupos abiertos, privadas de otros, huecos de tutoría)
+async function weeklyBusy(env, excludeEnr) {
+  const [g, e] = await env.DB.batch([
+    env.DB.prepare(`SELECT slots FROM groups_ WHERE active = 1`),
+    env.DB.prepare(`SELECT e.id, e.private_slots FROM enrollments e JOIN users u ON u.id = e.user_id WHERE u.active = 1 AND e.private_n > 0`)
+  ]);
+  const busy = [];
+  g.results.forEach((r) => parseSlots(r.slots).forEach((x) => busy.push(x)));
+  e.results.filter((r) => r.id !== excludeEnr).forEach((r) => parseSlots(r.private_slots).forEach((x) => busy.push(x)));
+  (await getSettings(env)).tutor_slots.forEach((x) => busy.push(x));
+  return busy;
+}
+async function weeklyFree(env, excludeEnr, minutes) {
+  const busy = await weeklyBusy(env, excludeEnr);
+  const out = [];
+  for (const d of WORK.days) for (let t = WORK.from; t + minutes <= WORK.to; t += WORK.step) {
+    const clash = busy.some((b) => b.d === d && t < toMin(b.t) + b.m && toMin(b.t) < t + minutes);
+    if (!clash) out.push({ d, t: fromMin(t), m: minutes });
+  }
+  return out;
+}
+// Huecos para mover una clase concreta en los próximos 14 días
+async function moveFree(env, userId, origToSkip, minutes) {
+  const today = todayMadrid(), to = isoDay(Date.parse(today) + 14 * 864e5);
+  const busy = (await loadSessions(env, null, today, to)).filter((x) => x.status !== "cancelled" && !(x.src === "e" && x.orig === origToSkip));
+  const minMs = Date.now() + 24 * 3600e3, out = [];
+  for (let day = today; day <= to; day = isoDay(Date.parse(day) + 864e5)) {
+    const wd = new Date(day + "T00:00:00Z").getUTCDay() || 7;
+    if (!WORK.days.includes(wd)) continue;
+    for (let t = WORK.from; t + minutes <= WORK.to; t += WORK.step) {
+      const local = `${day}T${fromMin(t)}`, ms = madridToUtc(local);
+      if (ms < minMs) continue;
+      if (busy.some((x) => ms < x.startMs + x.minutes * 6e4 && x.startMs < ms + minutes * 6e4)) continue;
+      out.push({ start: local, startMs: ms });
+    }
+  }
+  return out;
+}
+const DAYS_ES = ["", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"], DAYS_EN = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const slotsLabel = (slots, lang, tz) => tzSlots(slots, lang, tz);
+const whenLabel = (local, lang, tz) => tzWhen(local, lang, tz);
+function proposalText(p, lang, tz) {
+  const d = JSON.parse(p.data);
+  const en = lang === "en";
+  if (p.kind === "weekly") return en ? `Proposed fixed schedule for private classes: ${slotsLabel(d.slots, "en", tz)}.` : `Propuesta de horario fijo para las privadas: ${slotsLabel(d.slots, "es", tz)}.`;
+  if (p.kind === "move") return en ? `Proposed change: move the class on ${whenLabel(d.orig, "en", tz)} to ${whenLabel(d.new_start, "en", tz)}.` : `Propuesta de cambio: pasar la clase del ${whenLabel(d.orig, "es", tz)} al ${whenLabel(d.new_start, "es", tz)}.`;
+  return en ? `Availability for a group: ${slotsLabel(d.slots, "en", tz)}.` : `Disponibilidad para el grupo: ${slotsLabel(d.slots, "es", tz)}.`;
+}
+
 /* ---------- Google Calendar: lanzar sincronizaciones en segundo plano ---------- */
+// Títulos cortos de los eventos de Google (los lee tanto la profesora como el alumno)
 const gTitle = (x) => {
-  if (x.kind === "private") return `MINAMI · Clase privada / Private class · ${x.who}`;
+  const first = (x.who || "").split(" ")[0];
+  if (x.kind === "private") return `MINAMI · ${x.lang === "en" ? "Private class" : "Clase privada"} · ${first}`;
   const p = PROGRAMS.find((q) => q.id === x.program) || {};
-  return `MINAMI · ${p.lang === "ja" ? "Japonés" : "Español"} ${p.level || ""} · clase en grupo / group class`;
+  return `MINAMI · ${p.lang === "ja" ? "Japonés" : "Español"} ${p.level || ""}`.trim();
 };
 function gsync(ctx, env, url, sources) {
   const list = sources.filter((x) => x && x.ref);
@@ -709,6 +833,9 @@ async function api(req, env, url, ctx) {
   if (path === "/api/me" && m === "PUT") {
     const b = await body(req);
     if (b.lang === "es" || b.lang === "en") await env.DB.prepare(`UPDATE users SET lang = ? WHERE id = ?`).bind(b.lang, user.id).run();
+    if (typeof b.tz === "string" && b.tz.length < 64) {
+      try { new Intl.DateTimeFormat("en", { timeZone: b.tz }); await env.DB.prepare(`UPDATE users SET tz = ? WHERE id = ?`).bind(b.tz, user.id).run(); } catch {}
+    }
     if (b.newPassword !== undefined) {
       const full = await env.DB.prepare(`SELECT pw FROM users WHERE id = ?`).bind(user.id).first();
       if (!(await verifyPassword(String(b.password || ""), full.pw))) return err(401, "bad_credentials");
@@ -740,15 +867,99 @@ async function api(req, env, url, ctx) {
         const t = todayMadrid();
         const list = await loadSessions(env, user.id, t, isoDay(Date.parse(t) + 28 * 864e5));
         return list.filter((x) => x.startMs > Date.now() - 2 * 3600e3).slice(0, 6).map((x) => ({
-          kind: x.kind, program: x.program, local: x.local, orig: x.orig, status: x.status, minutes: x.minutes, startMs: x.startMs, meet: x.meet || "" }));
+          kind: x.kind, src: x.src, ref: x.ref, program: x.program, local: x.local, orig: x.orig, status: x.status, minutes: x.minutes, startMs: x.startMs, meet: x.meet || "" }));
       })(),
       enrollments: scope.enr.map((e) => ({
         id: e.id, program: e.program, private_n: e.private_n, private_schedule: e.private_schedule, private_meet: e.private_meet, current_unit: e.current_unit,
         private_schedule: e.private_schedule || slotsText(parseSlots(e.private_slots), user.lang),
-        group: e.group_id ? { name: e.g_name, schedule_es: e.schedule_es || slotsText(parseSlots(e.g_slots), "es"), schedule_en: e.schedule_en || slotsText(parseSlots(e.g_slots), "en"), meet_url: e.meet_url, start_date: e.start_date } : null
+        private_slots: parseSlots(e.private_slots),
+        group: e.group_id ? { name: e.g_name, schedule_es: e.schedule_es || slotsText(parseSlots(e.g_slots), "es"), schedule_en: e.schedule_en || slotsText(parseSlots(e.g_slots), "en"), meet_url: e.meet_url, start_date: e.start_date, slots: parseSlots(e.g_slots) } : null
       })),
       materials, assignments
     });
+  }
+
+  /* --- Chat (alumno) --- */
+  if (path === "/api/chat" && m === "GET") {
+    if (user.role !== "student") return err(403, "forbidden");
+    const r = await readChat(env, user.id, Number(url.searchParams.get("after")) || 0, "student");
+    const st = await chatState(env, user.id);
+    const unread = await env.DB.prepare(`SELECT COUNT(*) AS n FROM messages WHERE user_id = ? AND sender != 'student' AND id > ?`).bind(user.id, st.student_seen).first();
+    return json({ ...r, unread: unread.n });
+  }
+  if (path === "/api/chat/unread" && m === "GET") {
+    const st = await chatState(env, user.id);
+    const unread = await env.DB.prepare(`SELECT COUNT(*) AS n FROM messages WHERE user_id = ? AND sender != 'student' AND id > ?`).bind(user.id, st.student_seen).first();
+    return json({ unread: unread.n });
+  }
+  if (path === "/api/chat" && m === "POST") {
+    if (user.role !== "student") return err(403, "forbidden");
+    const text = str((await body(req)).body, 4000);
+    if (!text) return err(400, "invalid");
+    const recent = await env.DB.prepare(`SELECT COUNT(*) AS n FROM messages WHERE user_id = ? AND sender = 'student' AND created_at > ?`).bind(user.id, now() - 60e3).first();
+    if (recent.n >= 20) return err(429, "too_many");
+    return json({ ok: true, id: await addMessage(env, ctx, url, user.id, "student", text) });
+  }
+
+  /* --- Propuestas de horario (alumno) --- */
+  if (path === "/api/proposals" && m === "GET") {
+    const { results } = await env.DB.prepare(`SELECT * FROM proposals WHERE user_id = ? AND status != 'cancelled' ORDER BY id DESC LIMIT 20`).bind(user.id).all();
+    const u = await env.DB.prepare(`SELECT availability FROM users WHERE id = ?`).bind(user.id).first();
+    return json({ proposals: results.map((p) => ({ id: p.id, kind: p.kind, enrollment_id: p.enrollment_id, data: JSON.parse(p.data), note: p.note, status: p.status, reply: p.reply, created_at: p.created_at })),
+      availability: parseSlots(u?.availability || "[]") });
+  }
+  if (path === "/api/proposals/options" && m === "GET") {
+    const kind = url.searchParams.get("kind"), enrId = Number(url.searchParams.get("enr"));
+    if (kind === "availability") {
+      const out = [];
+      for (const d of WORK.days) for (let t = WORK.from; t + 60 <= WORK.to; t += 60) out.push({ d, t: fromMin(t), m: 60 });
+      return json({ options: out });
+    }
+    const enr = await env.DB.prepare(`SELECT * FROM enrollments WHERE id = ? AND user_id = ? AND private_n > 0`).bind(enrId, user.id).first();
+    if (!enr) return err(404, "not_found");
+    if (kind === "weekly") return json({ options: await weeklyFree(env, enr.id, 50), perWeek: enr.private_n / 4, current: parseSlots(enr.private_slots) });
+    if (kind === "move") return json({ options: await moveFree(env, user.id, str(url.searchParams.get("orig"), 16), 50) });
+    return err(400, "invalid");
+  }
+  if (path === "/api/proposals" && m === "POST") {
+    const b = await body(req);
+    const note = str(b.note, 1000);
+    let enr = null, data, kind = b.kind;
+    if (kind === "availability") {
+      const slots = parseSlots(b.slots).filter((x) => WORK.days.includes(x.d)).slice(0, 15);
+      if (!slots.length) return err(400, "invalid");
+      await env.DB.prepare(`UPDATE users SET availability = ? WHERE id = ?`).bind(JSON.stringify(slots), user.id).run();
+      data = { slots };
+    } else {
+      enr = await env.DB.prepare(`SELECT * FROM enrollments WHERE id = ? AND user_id = ? AND private_n > 0`).bind(intOrNull(b.enrollment_id), user.id).first();
+      if (!enr) return err(404, "not_found");
+      if (kind === "weekly") {
+        const want = parseSlots((b.slots || []).map((x) => ({ ...x, m: 50 })));
+        if (want.length !== enr.private_n / 4) return err(400, "invalid_count");
+        const free = await weeklyFree(env, enr.id, 50);
+        if (!want.every((w) => free.some((f) => f.d === w.d && f.t === w.t))) return err(409, "slot_taken");
+        data = { slots: want };
+      } else if (kind === "move") {
+        const orig = str(b.orig, 16), ns = str(b.new_start, 16);
+        const mine = (await loadSessions(env, user.id, todayMadrid(), isoDay(Date.parse(todayMadrid()) + 28 * 864e5))).find((x) => x.src === "e" && x.ref === enr.id && x.orig === orig && x.status !== "cancelled");
+        if (!mine) return err(404, "not_found");
+        if (!(await moveFree(env, user.id, orig, 50)).some((x) => x.start === ns)) return err(409, "slot_taken");
+        data = { orig, new_start: ns };
+      } else return err(400, "invalid");
+      // Una sola propuesta pendiente de cada tipo (la nueva sustituye a la anterior)
+      await env.DB.prepare(`UPDATE proposals SET status = 'cancelled' WHERE user_id = ? AND enrollment_id = ? AND kind = ? AND status = 'pending' ${kind === "move" ? "AND json_extract(data, '$.orig') = ?" : ""}`)
+        .bind(...[user.id, enr.id, kind, ...(kind === "move" ? [data.orig] : [])]).run();
+    }
+    const p = await env.DB.prepare(`INSERT INTO proposals (user_id, enrollment_id, kind, data, note, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`)
+      .bind(user.id, enr ? enr.id : null, kind, JSON.stringify(data), note, kind === "availability" ? "info" : "pending", now()).first();
+    const txt = proposalText(p, user.lang, user.tz) + (note ? ` ${note}` : ""), txtEs = proposalText(p, "es") + (note ? ` Nota: ${note}` : "");
+    await addMessage(env, ctx, url, user.id, "system", txt, txtEs, false);
+    if (kind !== "availability") ctx.waitUntil(notifyTeacher(env, `Propuesta de horario: ${user.learner || user.name}`, [`${user.name} propone un horario.`, txtEs, "Acéptala o recházala en el panel, pestaña Alumnos."], url.origin));
+    return json({ ok: true, id: p.id });
+  }
+  if (seg[0] === "proposals" && seg[2] === "cancel" && m === "POST") {
+    const r = await env.DB.prepare(`UPDATE proposals SET status = 'cancelled' WHERE id = ? AND user_id = ? AND status = 'pending'`).bind(Number(seg[1]), user.id).run();
+    return r.meta.changes ? json({ ok: true }) : err(404, "not_found");
   }
 
   if (path === "/api/tutorias" && m === "GET") {
@@ -778,12 +989,12 @@ async function api(req, env, url, ctx) {
       let meet = "";
       if (google) {
         try {
-          const ev = await createBookingEvent(env, { start, minutes: slot.minutes, email: user.email, title: `MINAMI · Tutoría / Tutorial · ${user.learner || user.name}`, origin: url.origin });
+          const ev = await createBookingEvent(env, { start, minutes: slot.minutes, email: user.email, title: `MINAMI · ${user.lang === "en" ? "Tutorial" : "Tutoría"} · ${(user.learner || user.name).split(" ")[0]}`, origin: url.origin });
           meet = ev.hangoutLink || "";
           await env.DB.prepare(`UPDATE bookings SET gcal_id = ?, meet = ? WHERE id = ?`).bind(ev.id, meet, id).run();
         } catch (e) { await recordError(env, e); }
       } else {
-        await sendMail(env, { to: user.email, name: user.name, ...MAIL.tutoring(user.lang, firstName(user), "booked", start, ""), button: { label: user.lang === "en" ? "Open student area" : "Abrir el área de alumnos", url: portalUrl(url.origin, user.lang) } });
+        await sendMail(env, { to: user.email, name: user.name, ...MAIL.tutoring(user.lang, firstName(user), "booked", start, "", user.tz), button: { label: user.lang === "en" ? "Open student area" : "Abrir el área de alumnos", url: portalUrl(url.origin, user.lang) } });
       }
       await notifyTeacher(env, `Tutoría reservada: ${user.learner || user.name}`, [`${user.name}${user.learner ? ` (${user.learner})` : ""} ha reservado una tutoría el ${start.replace("T", " a las ")} (hora de España).`, meet ? `Google Meet: ${meet}` : ""].filter(Boolean), url.origin);
     })());
@@ -849,13 +1060,71 @@ async function api(req, env, url, ctx) {
 
   if (R[0] === "overview" && m === "GET") {
     const [users, groups, enr, counts] = await env.DB.batch([
-      env.DB.prepare(`SELECT id, email, name, learner, lang, active, notes, consent_at, stripe_customer, pw IS NOT NULL AS activated, created_at FROM users WHERE role = 'student' ORDER BY name COLLATE NOCASE`),
+      env.DB.prepare(`SELECT id, email, name, learner, lang, tz, active, notes, consent_at, stripe_customer, availability, pw IS NOT NULL AS activated, created_at FROM users WHERE role = 'student' ORDER BY name COLLATE NOCASE`),
       env.DB.prepare(`SELECT * FROM groups_ ORDER BY active DESC, program, name`),
       env.DB.prepare(`SELECT * FROM enrollments ORDER BY id`),
       env.DB.prepare(`SELECT (SELECT COUNT(*) FROM submissions WHERE corrected_at IS NULL) AS pending`)
     ]);
+    const { results: props } = await env.DB.prepare(`SELECT p.*, u.name, u.learner FROM proposals p JOIN users u ON u.id = p.user_id WHERE p.status = 'pending' ORDER BY p.id`).all();
+    const unreadChat = await env.DB.prepare(`SELECT COUNT(*) AS n FROM messages m2 WHERE m2.sender != 'teacher' AND m2.id > COALESCE((SELECT teacher_seen FROM chat_state WHERE user_id = m2.user_id), 0)`).first();
     return json({ students: users.results, groups: groups.results, enrollments: enr.results, pending: counts.results[0].pending,
+      proposals: props.map((p) => ({ id: p.id, user_id: p.user_id, name: p.learner || p.name, kind: p.kind, text: proposalText(p, "es"), note: p.note, created_at: p.created_at })),
+      unreadChat: unreadChat.n,
       settings: await getSettings(env), mailEnabled: mailEnabled(env), stripeEnabled: !!env.STRIPE_WEBHOOK_SECRET, google: await googleStatus(env) });
+  }
+
+  /* Chat (profesora) */
+  if (R[0] === "chats" && m === "GET") {
+    const { results } = await env.DB.prepare(`
+      SELECT u.id AS user_id, u.name, u.learner, u.active,
+        (SELECT body_es FROM messages WHERE user_id = u.id ORDER BY id DESC LIMIT 1) AS last_es,
+        (SELECT body FROM messages WHERE user_id = u.id ORDER BY id DESC LIMIT 1) AS last_body,
+        (SELECT sender FROM messages WHERE user_id = u.id ORDER BY id DESC LIMIT 1) AS last_sender,
+        (SELECT MAX(created_at) FROM messages WHERE user_id = u.id) AS last_at,
+        (SELECT COUNT(*) FROM messages m2 WHERE m2.user_id = u.id AND m2.sender != 'teacher' AND m2.id > COALESCE((SELECT teacher_seen FROM chat_state WHERE user_id = u.id), 0)) AS unread
+      FROM users u WHERE u.role = 'student' ORDER BY last_at IS NULL, last_at DESC, u.name`).all();
+    return json({ chats: results.map((r) => ({ ...r, last: r.last_es || r.last_body })) });
+  }
+  if (R[0] === "chat" && R[1]) {
+    const uid = Number(R[1]);
+    const u = await env.DB.prepare(`SELECT id FROM users WHERE id = ? AND role = 'student'`).bind(uid).first();
+    if (!u) return err(404, "not_found");
+    if (m === "GET") return json(await readChat(env, uid, Number(url.searchParams.get("after")) || 0, "teacher"));
+    if (m === "POST") {
+      const text = str((await body(req)).body, 4000);
+      if (!text) return err(400, "invalid");
+      return json({ ok: true, id: await addMessage(env, ctx, url, uid, "teacher", text) });
+    }
+  }
+
+  /* Propuestas de horario: aceptar o rechazar */
+  if (R[0] === "proposals" && R[1] && m === "POST") {
+    const p = await env.DB.prepare(`SELECT p.*, u.name, u.email, u.lang, u.learner, u.tz FROM proposals p JOIN users u ON u.id = p.user_id WHERE p.id = ? AND p.status = 'pending'`).bind(id).first();
+    if (!p) return err(404, "not_found");
+    const b = await body(req), reply = str(b.reply, 1000), d = JSON.parse(p.data);
+    const en = p.lang === "en";
+    if (b.action === "accept") {
+      const enr = await env.DB.prepare(`SELECT * FROM enrollments WHERE id = ?`).bind(p.enrollment_id).first();
+      if (!enr) return err(404, "not_found");
+      if (p.kind === "weekly") {
+        const free = await weeklyFree(env, enr.id, 50);
+        if (!d.slots.every((w) => free.some((f) => f.d === w.d && f.t === w.t))) return err(409, "slot_taken");
+        const start = enr.private_start && enr.private_start > todayMadrid() ? enr.private_start : isoDay(Date.parse(todayMadrid()) + 864e5);
+        await env.DB.prepare(`UPDATE enrollments SET private_slots = ?, private_start = ? WHERE id = ?`).bind(JSON.stringify(d.slots), start, enr.id).run();
+        gsync(ctx, env, url, [{ src: "e", ref: enr.id }]);
+      } else if (p.kind === "move") {
+        if (!(await moveFree(env, p.user_id, d.orig, 50)).some((x) => x.start === d.new_start)) return err(409, "slot_taken");
+        await env.DB.prepare(`INSERT INTO session_changes (src, ref_id, orig, status, new_start, created_at) VALUES ('e', ?, ?, 'moved', ?, ?)
+          ON CONFLICT(src, ref_id, orig) DO UPDATE SET status = 'moved', new_start = excluded.new_start`).bind(enr.id, d.orig, d.new_start, now()).run();
+        ctx.waitUntil(syncSessionChange(env, "e", enr.id, d.orig, "moved", d.new_start).catch((e) => recordError(env, e)));
+      }
+    } else if (b.action !== "reject") return err(400, "invalid");
+    await env.DB.prepare(`UPDATE proposals SET status = ?, reply = ?, decided_at = ? WHERE id = ?`).bind(b.action === "accept" ? "accepted" : "rejected", reply, now(), id).run();
+    const head = b.action === "accept" ? (en ? "Accepted: " : "Aceptada: ") : (en ? "Not possible: " : "No es posible: ");
+    const msgTxt = head + proposalText(p, p.lang, p.tz) + (reply ? ` ${reply}` : "");
+    const msgEs = (b.action === "accept" ? "Aceptada: " : "Rechazada: ") + proposalText(p, "es") + (reply ? ` ${reply}` : "");
+    await addMessage(env, ctx, url, p.user_id, "system", msgTxt, msgEs, true, true);
+    return json({ ok: true });
   }
 
   if (R[0] === "export" && m === "GET") {
@@ -1044,10 +1313,10 @@ async function api(req, env, url, ctx) {
     const b = await body(req);
     if (b.src === "b") {
       if (b.action !== "cancel") return err(400, "invalid");
-      const bk = await env.DB.prepare(`SELECT b.*, u.email, u.name, u.lang FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.id = ? AND b.status = 'booked'`).bind(intOrNull(b.ref)).first();
+      const bk = await env.DB.prepare(`SELECT b.*, u.email, u.name, u.lang, u.tz FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.id = ? AND b.status = 'booked'`).bind(intOrNull(b.ref)).first();
       if (!bk) return err(404, "not_found");
       await cancelBooking(env, ctx, url, bk, "teacher");
-      if (!bk.gcal_id && mailEnabled(env)) ctx.waitUntil(sendMail(env, { to: bk.email, name: bk.name, ...MAIL.tutoring(bk.lang, firstName(bk), "cancelled", bk.start), button: { label: bk.lang === "en" ? "Open student area" : "Abrir el área de alumnos", url: portalUrl(url.origin, bk.lang) } }));
+      if (!bk.gcal_id && mailEnabled(env)) ctx.waitUntil(sendMail(env, { to: bk.email, name: bk.name, ...MAIL.tutoring(bk.lang, firstName(bk), "cancelled", bk.start, "", bk.tz), button: { label: bk.lang === "en" ? "Open student area" : "Abrir el área de alumnos", url: portalUrl(url.origin, bk.lang) } }));
       return json({ ok: true });
     }
     const src = b.src === "g" || b.src === "e" ? b.src : null, ref = intOrNull(b.ref), orig = str(b.orig, 16);
@@ -1068,7 +1337,7 @@ async function api(req, env, url, ctx) {
         : env.DB.prepare(`SELECT u.* FROM users u JOIN enrollments e ON e.user_id = u.id WHERE e.id = ? AND u.active = 1`).bind(ref);
       const { results } = await q.all();
       const status = b.action === "cancel" ? "cancelled" : b.action === "move" ? "moved" : "restored";
-      ctx.waitUntil(Promise.all(results.map((u) => sendMail(env, { to: u.email, name: u.name, ...MAIL.session(u.lang, firstName(u), status, orig, b.new_start), button: { label: u.lang === "en" ? "Open student area" : "Abrir el área de alumnos", url: portalUrl(url.origin, u.lang) } }))));
+      ctx.waitUntil(Promise.all(results.map((u) => sendMail(env, { to: u.email, name: u.name, ...MAIL.session(u.lang, firstName(u), status, orig, b.new_start, u.tz), button: { label: u.lang === "en" ? "Open student area" : "Abrir el área de alumnos", url: portalUrl(url.origin, u.lang) } }))));
       notified = results.length;
     }
     return json({ ok: true, notified });
