@@ -95,3 +95,14 @@ Cada cambio que subas a GitHub se publica solo.
 - Todo se guarda en hora de España. El área de alumnos muestra horarios, próximas clases, tutorías y propuestas en la hora del navegador del alumno; los emails y mensajes del chat usan la zona horaria que el portal guarda al entrar (`users.tz`). La ficha del alumno en el panel muestra su zona y la diferencia con España.
 - Privadas: se dan las 4 primeras semanas de cada mes por cada día fijo (sin la 5.ª). En Google es una serie mensual `BYDAY=1MO,2MO,3MO,4MO`, sin excepciones en la invitación. Grupos: serie semanal.
 - Títulos cortos: «MINAMI · Español A1–A2» (grupos) y «MINAMI · Clase privada · Nombre» (en el idioma del alumno).
+
+### Velocidad
+- `wrangler.jsonc` tiene `"placement": { "mode": "smart" }`: Cloudflare ejecuta el Worker cerca de la base de datos (D1) en vez de cerca del visitante, porque cada petición hace varias consultas. Tarda hasta 15 min en analizarse tras publicar.
+- Las consultas de cada pantalla van agrupadas (`env.DB.batch` / `Promise.all`): 1 viaje para comprobar la sesión y 1 para los datos.
+- `ensureSchema` solo hace la revisión completa de tablas cuando cambia `SCHEMA_V`. **Si añades una tabla o columna, sube `SCHEMA_V`.**
+- El navegador guarda en `sessionStorage` (claves `mpc:*`, se borran al salir) la última pantalla para pintarla al instante y actualizarla por detrás. El chat muestra el mensaje antes de que responda el servidor.
+- Pruebas locales: `DB_DELAY=60` en `.dev.vars` simula una base de datos lejana y añade las cabeceras `x-db-trips` y `x-ms`. No lo pongas en Cloudflare.
+
+### Recordatorios e historial
+- El cron de cada 15 min envía un email al alumno cuando falta 24 h o menos para cada clase (grupo, privada o tutoría), y nunca con menos de 2 h. Tabla `reminders` para no repetir; si la clase se mueve, se manda otro con la hora nueva. Se envía después de traer los cambios de Google.
+- `/api/student` devuelve `history` (clases dadas del último año, sin canceladas; en grupos, desde que se creó la matrícula). La ficha del panel lo pide a `/api/admin/students/:id/history`.

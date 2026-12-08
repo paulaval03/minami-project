@@ -43,14 +43,13 @@ async function decrypt(env, s) {
 }
 
 /* ---------- OAuth ---------- */
+// Una sola consulta (o ninguna, si ya se tienen los ajustes cargados)
+export function googleStatusFrom(env, o) {
+  return { configured: googleConfigured(env), connected: !!o.google_token, account: o.google_account || "", error: o.google_error || "", lastSync: Number(o.google_last_sync) || 0 };
+}
 export async function googleStatus(env) {
-  return {
-    configured: googleConfigured(env),
-    connected: !!(await getS(env, "google_token")),
-    account: (await getS(env, "google_account")) || "",
-    error: (await getS(env, "google_error")) || "",
-    lastSync: Number(await getS(env, "google_last_sync")) || 0
-  };
+  const { results } = await env.DB.prepare(`SELECT key, value FROM settings WHERE key IN ('google_token', 'google_account', 'google_error', 'google_last_sync')`).all();
+  return googleStatusFrom(env, Object.fromEntries(results.map((r) => [r.key, r.value])));
 }
 export async function googleConnectUrl(env, origin) {
   const state = b64(crypto.getRandomValues(new Uint8Array(18))).replace(/[+/=]/g, "x");

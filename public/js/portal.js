@@ -35,7 +35,7 @@
       sendLink: "Enviar enlace", forgotSent: "Si hay una cuenta con ese email, te acabamos de enviar el enlace. Revisa también la carpeta de spam.", backLogin: "← Volver a entrar",
       resetTitle: (n) => `Hola, ${n}. Elige una contraseña nueva`, resetBtn: "Guardar y entrar",
       learnerOf: (n) => `Área de ${n}`, consent: (n) => `Soy el padre, la madre o el tutor legal de ${n} y autorizo que MINAMI PROJECT trate sus datos para darle las clases, según la política de privacidad.`,
-      consentReq: "Para continuar, marca la casilla de autorización.", curUnit: "Vais por la", next: "Próximas clases", noNext: "No hay clases programadas en las próximas semanas.", cancelled: "Cancelada", movedTag: "Cambiada de hora",
+      consentReq: "Para continuar, marca la casilla de autorización.", curUnit: "Vais por la", next: "Próximas clases", hist: "Clases dadas", histCount: (n) => n === 1 ? "1 clase en el último año" : `${n} clases en el último año`, histNone: "Aquí irán apareciendo las clases que vayas dando.", histSee: "Ver el historial", histMonth: (n) => n === 1 ? "1 clase" : `${n} clases`, sending: "Enviando…", sendFail: "No se ha enviado. Vuelve a intentarlo.", noNext: "No hay clases programadas en las próximas semanas.", cancelled: "Cancelada", movedTag: "Cambiada de hora",
       yourTime: "Horas en tu zona horaria", groupClass: "Clase en grupo", privClass: "Clase privada", addCal: "Añadir a tu calendario",
       addCalHelp: "Suscríbete una vez y tus clases aparecerán en tu calendario, con el enlace de Meet. Si una clase se cancela o cambia, se actualiza sola (Google puede tardar unas horas).",
       gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copiar enlace", copied: "Copiado", join: "Entrar", tutoringClass: "Tutoría", yourTimeShort: "tu hora", inSpain: "en España", dayN: ["", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"],
@@ -75,7 +75,7 @@
       sendLink: "Send link", forgotSent: "If there's an account with that email, we've just sent you the link. Check your spam folder too.", backLogin: "← Back to sign in",
       resetTitle: (n) => `Hi, ${n}. Choose a new password`, resetBtn: "Save and sign in",
       learnerOf: (n) => `${n}'s area`, consent: (n) => `I am ${n}'s parent or legal guardian and I authorise MINAMI PROJECT to process their data to teach the classes, as set out in the privacy policy.`,
-      consentReq: "To continue, tick the authorisation box.", curUnit: "Currently on", next: "Upcoming classes", noNext: "No classes scheduled in the coming weeks.", cancelled: "Cancelled", movedTag: "Rescheduled",
+      consentReq: "To continue, tick the authorisation box.", curUnit: "Currently on", next: "Upcoming classes", hist: "Classes taken", histCount: (n) => n === 1 ? "1 class in the last year" : `${n} classes in the last year`, histNone: "Your classes will appear here as you take them.", histSee: "See history", histMonth: (n) => n === 1 ? "1 class" : `${n} classes`, sending: "Sending…", sendFail: "Not sent. Please try again.", noNext: "No classes scheduled in the coming weeks.", cancelled: "Cancelled", movedTag: "Rescheduled",
       yourTime: "Times shown in your time zone", groupClass: "Group class", privClass: "Private class", addCal: "Add to your calendar",
       addCalHelp: "Subscribe once and your classes will appear in your calendar with the Meet link. If a class is cancelled or moved, it updates by itself (Google may take a few hours).",
       gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copy link", copied: "Copied", join: "Join", tutoringClass: "Tutorial", yourTimeShort: "your time", inSpain: "in Spain", dayN: ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
@@ -94,6 +94,7 @@
   };
   const t = (k, ...a) => { const v = T[lang][k]; return typeof v === "function" ? v(...a) : v; };
 
+  let lastLoad = 0;
   let me = null, data = null, status = {}, calUrl = "", tut = null, tutPick = null, props = null, picker = null;
 
   function setLang(l, persist = true) {
@@ -135,6 +136,7 @@
       btn.disabled = true; msg(m, "");
       try {
         const r = await api("/api/login", { method: "POST", json: { email: document.getElementById("lEmail").value, password: document.getElementById("lPw").value } });
+        MP.cache.clear();
         if (r.user.role === "admin") { location.href = "/portal/admin/"; return; }
         await boot();
       } catch (err) {
@@ -412,7 +414,33 @@
       </section>`;
   }
 
+  function historyBlock() {
+    const h = data.history || [];
+    const L = lang === "en" ? "en-GB" : "es-ES";
+    const months = [];
+    for (const x of h) {
+      const d = new Date(x.startMs), key = d.getFullYear() * 12 + d.getMonth();
+      if (!months.length || months.at(-1).key !== key) months.push({ key, label: d.toLocaleDateString(L, { month: "long", year: "numeric" }), items: [] });
+      months.at(-1).items.push(x);
+    }
+    const kind = (x) => x.kind === "group" ? t("groupClass") : x.kind === "tutoring" ? t("tutoringClass") : t("privClass");
+    return `
+      <section class="p-sec" id="historial">
+        <h2 class="p-h2">${t("hist")}</h2>
+        ${h.length ? `<p><strong>${esc(t("histCount", h.length))}</strong></p>
+        <details class="p-task">
+          <summary><span class="p-task-t">${t("histSee")}</span></summary>
+          <div class="p-task-b">${months.map((m) => `
+            <p class="p-lbl">${esc(m.label.charAt(0).toUpperCase() + m.label.slice(1))} · ${esc(t("histMonth", m.items.length))}</p>
+            <ul class="p-next p-hist">${m.items.map((x) => `<li><span>${esc(new Date(x.startMs).toLocaleString(L, { weekday: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }))}</span><span class="muted">${esc(kind(x))}</span></li>`).join("")}</ul>`).join("")}
+          </div>
+        </details>` : `<p class="muted">${t("histNone")}</p>`}
+      </section>`;
+  }
+
   function viewDashboard() {
+    MP.cache.set("dash", [data, { url: calUrl }, tut, props]);
+    lastLoad = Date.now();
     const pending = data.assignments.filter((a) => !a.sub_id).length;
     const tasks = [...data.assignments].sort((a, b) => (!!a.sub_id - !!b.sub_id) || (!!a.corrected_at - !!b.corrected_at));
     main.innerHTML = `
@@ -424,6 +452,7 @@
         ${DATA.stripePortal ? `<p class="p-manage"><a class="link" href="${esc(safeUrl(DATA.stripePortal))}" target="_blank" rel="noopener">${t("manage")}</a><span class="muted small"> · ${t("manageHelp")}</span></p>` : ""}
       </section>
       ${nextBlock()}
+      ${historyBlock()}
       ${scheduleBlock()}
       ${tutBlock()}
       <section class="p-sec">
@@ -448,11 +477,20 @@
       </section>`;
   }
 
+  const fetchAll = () => Promise.all([api("/api/student"), api("/api/calendar").catch(() => ({})), api("/api/tutorias").catch(() => null), api("/api/proposals").catch(() => null)]);
+  function applyAll([d, c, tt, pp]) { data = d; me = d.me || me; calUrl = c.url || ""; tut = tt; props = pp; }
   async function loadDashboard() {
-    const [d, c, tt, pp] = await Promise.all([api("/api/student"), api("/api/calendar").catch(() => ({})), api("/api/tutorias").catch(() => null), api("/api/proposals").catch(() => null)]);
-    data = d; calUrl = c.url || ""; tut = tt; props = pp;
+    const all = await fetchAll();
+    applyAll(all); MP.cache.set("dash", all);
     initChat();
     viewDashboard();
+  }
+  // Pinta al instante con la última copia y actualiza por detrás sin mover nada si no ha cambiado
+  async function refreshDashboard() {
+    const all = await fetchAll();
+    const changed = JSON.stringify(all) !== JSON.stringify(MP.cache.get("dash"));
+    applyAll(all); MP.cache.set("dash", all);
+    if (changed && !picker && !MP.typing() && !main.querySelector("details[open] form")) viewDashboard();
   }
 
   function render() {
@@ -462,27 +500,46 @@
     else if (!me) viewLogin();
   }
 
-  async function boot() {
-    try { me = (await api("/api/me")).user; } catch { me = null; }
-    if (!me) status = await api("/api/status").catch(() => ({}));
-    if (me && me.role === "admin" && !params.get("t")) { location.href = "/portal/admin/"; return; }
-    if (me && !params.get("t")) {
-      if (me.lang && !params.get("lang")) { lang = me.lang; document.documentElement.lang = lang; }
-      // Guarda la zona horaria del alumno para que los emails le digan las horas en su hora
-      const tzNow = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      if (tzNow && tzNow !== me.tz) api("/api/me", { method: "PUT", json: { tz: tzNow } }).catch(() => {});
-      renderTools();
-      try { await loadDashboard(); } catch { main.innerHTML = `<p>${t("error")}</p>`; }
-      return;
-    }
-    render();
+  function startSession() {
+    if (me.lang && !params.get("lang")) { lang = me.lang; document.documentElement.lang = lang; }
+    renderTools();
   }
+  async function boot() {
+    if (params.get("t")) {
+      try { me = (await api("/api/me")).user; } catch { me = null; }
+      if (!me) status = await api("/api/status").catch(() => ({}));
+      return render();
+    }
+    const cached = MP.cache.get("dash");
+    if (cached && cached[0]?.me) { applyAll(cached); startSession(); initChat(); viewDashboard(); }
+    let all;
+    try { all = await fetchAll(); }
+    catch (e) {
+      MP.cache.clear(); me = null; data = null;
+      if (e.status === 401) { status = await api("/api/status").catch(() => ({})); return render(); }
+      main.innerHTML = `<p>${t("error")}</p>`; return;
+    }
+    if (all[0].me?.role === "admin") { location.href = "/portal/admin/"; return; }
+    const changed = JSON.stringify(all) !== JSON.stringify(cached);
+    applyAll(all); MP.cache.set("dash", all);
+    // Guarda la zona horaria del alumno para que los emails le digan las horas en su hora
+    const tzNow = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tzNow && tzNow !== me.tz) api("/api/me", { method: "PUT", json: { tz: tzNow }, quiet: true }).catch(() => {});
+    if (!cached) { startSession(); initChat(); viewDashboard(); }
+    else if (changed && !MP.typing()) { startSession(); viewDashboard(); }
+  }
+
+  // Al volver a la pestaña tras un rato, se ponen al día los datos sin recargar
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && me && data && Date.now() - lastLoad > 60e3) refreshDashboard().catch(() => {});
+  });
 
   /* ---- Eventos ---- */
   tools.addEventListener("click", async (e) => {
     const l = e.target.closest("[data-lang]");
     if (l) return setLang(l.dataset.lang);
     if (e.target.closest("#logout")) {
+      MP.cache.clear();
       await api("/api/logout", { method: "POST" }).catch(() => {});
       me = null; data = null; location.href = "/portal/";
     }
@@ -618,7 +675,11 @@
       const i = document.getElementById("chatInput"), body = i.value.trim();
       if (!body) return;
       i.value = "";
-      try { await api("/api/chat", { method: "POST", json: { body } }); await chatPoll(true); } catch { i.value = body; }
+      // Se ve al momento; se confirma cuando llega del servidor
+      const tmp = { id: "tmp" + Date.now(), sender: "student", body, at: Date.now(), state: "sending" };
+      chatMsgs.push(tmp); renderChat();
+      try { await api("/api/chat", { method: "POST", json: { body }, quiet: true }); await chatPoll(true); }
+      catch { tmp.state = "failed"; renderChat(); if (!i.value) i.value = body; }
     });
     document.getElementById("chatInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); document.getElementById("chatForm").requestSubmit(); } });
     document.addEventListener("visibilitychange", () => schedule());
@@ -640,13 +701,16 @@
   async function chatPoll(force) {
     try {
       if (chatOn || force === true) {
-        const r = await api("/api/chat?after=" + chatLast);
-        if (r.messages.length) { chatMsgs.push(...r.messages); chatLast = r.messages.at(-1).id; }
+        const r = await api("/api/chat?after=" + chatLast, { quiet: true });
+        if (r.messages.length) {
+          chatMsgs = chatMsgs.filter((x) => x.state !== "sending");
+          chatMsgs.push(...r.messages); chatLast = r.messages.at(-1).id;
+        }
         chatSeenByTeacher = r.seenByOther || 0;
         if (chatOn) renderChat();
         badge(chatOn ? 0 : r.unread);
       } else {
-        const r = await api("/api/chat/unread");
+        const r = await api("/api/chat/unread", { quiet: true });
         badge(r.unread);
       }
     } catch {}
@@ -656,11 +720,11 @@
   function renderChat() {
     const list = document.getElementById("chatList");
     const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
-    const lastMine = [...chatMsgs].reverse().find((x) => x.sender === "student");
+    const lastMine = [...chatMsgs].reverse().find((x) => x.sender === "student" && !x.state);
     list.innerHTML = chatMsgs.length ? chatMsgs.map((x) => `
-      <div class="chat-msg chat-${x.sender}">
+      <div class="chat-msg chat-${x.sender}${x.state ? " is-" + x.state : ""}">
         <div class="chat-b">${richText(x.body)}</div>
-        <div class="chat-t">${x.sender === "teacher" ? esc(t("chatTeacher")) + " · " : ""}${esc(new Date(x.at).toLocaleString(L(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}${lastMine && x.id === lastMine.id && chatSeenByTeacher >= x.id ? " · " + esc(t("chatSeen")) : ""}</div>
+        <div class="chat-t">${x.state === "sending" ? esc(t("sending")) : x.state === "failed" ? esc(t("sendFail")) : `${x.sender === "teacher" ? esc(t("chatTeacher")) + " · " : ""}${esc(new Date(x.at).toLocaleString(L(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}${lastMine && x.id === lastMine.id && chatSeenByTeacher >= x.id ? " · " + esc(t("chatSeen")) : ""}`}</div>
       </div>`).join("") : `<p class="muted small chat-empty">${t("chatEmpty")}</p>`;
     if (atEnd || true) list.scrollTop = list.scrollHeight;
   }

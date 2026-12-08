@@ -31,7 +31,7 @@
   };
   const errText = (e) => {
     // La sesión ya no es de la profesora (p. ej. se ha activado una cuenta de alumno en este navegador): volver a entrar
-    if (e.code === "forbidden" || e.code === "unauthorized") { setTimeout(() => location.reload(), 2500); return "Tu sesión de profesora se ha cerrado en este navegador (probablemente has entrado como alumno). Vuelve a entrar…"; }
+    if (e.code === "forbidden" || e.code === "unauthorized") { MP.cache.clear(); setTimeout(() => location.reload(), 2500); return "Tu sesión de profesora se ha cerrado en este navegador (probablemente has entrado como alumno). Vuelve a entrar…"; }
     return ERR[e.code] || `Algo ha fallado. Inténtalo de nuevo. (${e.code || e.message || "sin código"}${e.status ? ", " + e.status : ""})`;
   };
   const targetText = (x) => x.user_id ? `Solo ${esc(studentName(x.user_id))}` : `${esc(programLabel(x.program, "es"))}${x.group_id ? ` · ${esc(groupName(x.group_id))}` : " · todos los grupos"}`;
@@ -79,35 +79,68 @@
       try {
         const r = await api("/api/login", { method: "POST", json: { email: document.getElementById("lEmail").value, password: document.getElementById("lPw").value } });
         if (r.user.role !== "admin") { location.href = "/portal/"; return; }
-        boot();
+        MP.cache.clear(); boot();
       } catch (err) { msg(e.target.querySelector(".p-msg"), errText(err)); }
     });
   }
 
   /* ---------- Panel ---------- */
-  async function refresh() { S = await api("/api/admin/overview"); }
+  async function refresh(opts) { S = await api("/api/admin/overview", opts); MP.cache.set("ov", S); }
+  // Pinta la pestaña al momento y pone los datos al día por detrás
+  async function bgRefresh() {
+    const before = JSON.stringify(S), k = tab;
+    try { await refresh({ quiet: true }); } catch { return; }
+    if (k !== tab || JSON.stringify(S) === before) return;
+    if (["alumnos", "grupos", "ajustes"].includes(tab) && !MP.typing()) show(tab); else updateNav();
+  }
+  function navHtml() {
+    const tabs = [["alumnos", "Alumnos"], ["mensajes", "Mensajes"], ["grupos", "Grupos"], ["materiales", "Materiales"], ["tareas", "Tareas"], ["calendario", "Calendario"], ["ajustes", "Ajustes"]];
+    return `<nav class="p-tabs" aria-label="Secciones">
+        ${tabs.map(([k, l]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ""}>${l}${k === "tareas" && S.pending ? ` <span class="p-count">${S.pending}</span>` : ""}${k === "alumnos" && S.proposals?.length ? ` <span class="p-count">${S.proposals.length}</span>` : ""}${k === "mensajes" ? ` <span class="p-count" id="msgBadge" ${S.unreadChat ? "" : "hidden"}>${S.unreadChat || ""}</span>` : ""}</button>`).join("")}
+      </nav>`;
+  }
+  function updateNav() { const n = main.querySelector(".p-tabs"); if (n) n.outerHTML = navHtml(); }
+  // Pestañas que piden datos: se ve la última copia al instante y se actualiza al llegar la nueva
+  const paneCache = {};
+  let showSeq = 0;
+  async function fetchShow(key, path, render) {
+    const my = ++showSeq, old = paneCache[key];
+    shell(old ? render(old) : `<p class="muted p-loading">Cargando…</p>`);
+    const r = await api(path, old ? { quiet: true } : {});
+    paneCache[key] = r;
+    if (my !== showSeq) return r;
+    const changed = JSON.stringify(r) !== JSON.stringify(old);
+    if (!old || (changed && !MP.typing())) shell(render(r));
+    return r;
+  }
 
   function shell(inner) {
-    const tabs = [["alumnos", "Alumnos"], ["mensajes", "Mensajes"], ["grupos", "Grupos"], ["materiales", "Materiales"], ["tareas", "Tareas"], ["calendario", "Calendario"], ["ajustes", "Ajustes"]];
-    main.innerHTML = `
-      <nav class="p-tabs" aria-label="Secciones">
-        ${tabs.map(([k, l]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ""}>${l}${k === "tareas" && S.pending ? ` <span class="p-count">${S.pending}</span>` : ""}${k === "alumnos" && S.proposals?.length ? ` <span class="p-count">${S.proposals.length}</span>` : ""}${k === "mensajes" ? ` <span class="p-count" id="msgBadge" ${S.unreadChat ? "" : "hidden"}>${S.unreadChat || ""}</span>` : ""}</button>`).join("")}
-      </nav>
+    main.innerHTML = `${navHtml()}
       <div id="pane">${inner}</div>`;
   }
 
   async function show(k) {
     tab = k;
     try { sessionStorage.setItem("mp-tab", k); } catch {}
-    if (k === "alumnos") return shell(openStudent ? studentDetail(openStudent) : studentsList());
+    showSeq++;
+    if (k === "alumnos") { shell(openStudent ? studentDetail(openStudent) : studentsList()); if (openStudent) loadHist(openStudent); return; }
     if (k === "grupos") return shell(groupsPane());
-    if (k === "mensajes") { const r = await api("/api/admin/chats"); threads = r.chats; shell(chatPane()); if (chatUser) loadConv(true); return; }
+    if (k === "mensajes") {
+      const my = showSeq;
+      if (threads.length) { shell(chatPane()); if (chatUser) { renderConv(); loadConv(true); } }
+      else shell(`<p class="muted p-loading">Cargando…</p>`);
+      const r = await api("/api/admin/chats", threads.length ? { quiet: true } : {});
+      const was = threads.length; threads = r.chats;
+      if (my !== showSeq) return;
+      if (!was) { shell(chatPane()); if (chatUser) loadConv(true); }
+      return;
+    }
     if (k === "ajustes") return shell(settingsPane());
-    if (k === "calendario") { const r = await api("/api/admin/sessions" + (calFrom ? "?from=" + calFrom : "")); return shell(calendarPane(r)); }
-    if (k === "materiales") { const r = await api("/api/admin/materials"); return shell(materialsPane(r.materials)); }
+    if (k === "calendario") return fetchShow("cal" + (calFrom || ""), "/api/admin/sessions" + (calFrom ? "?from=" + calFrom : ""), (r) => calendarPane(r));
+    if (k === "materiales") return fetchShow("mat", "/api/admin/materials", (r) => materialsPane(r.materials));
     if (k === "tareas") {
-      if (openTask) { const r = await api(`/api/admin/assignments/${openTask.id}/submissions`); return shell(submissionsPane(openTask, r.submissions)); }
-      const r = await api("/api/admin/assignments"); return shell(tasksPane(r.assignments));
+      if (openTask) return fetchShow("sub" + openTask.id, `/api/admin/assignments/${openTask.id}/submissions`, (r) => submissionsPane(openTask, r.submissions));
+      return fetchShow("tasks", "/api/admin/assignments", (r) => tasksPane(r.assignments));
     }
   }
 
@@ -216,6 +249,28 @@
       </form>`;
   }
 
+  function histHtml(r) {
+    const h = r.history;
+    if (!h.length) return `<p class="muted">Todavía no hay clases dadas en el último año.</p>`;
+    const kind = (x) => x.kind === "group" ? "Grupo" : x.kind === "tutoring" ? "Tutoría" : "Privada";
+    const day = (l) => new Date(l + ":00Z").toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+    const months = [];
+    for (const x of h) { const k = x.local.slice(0, 7); if (!months.length || months.at(-1).k !== k) months.push({ k, items: [] }); months.at(-1).items.push(x); }
+    const mName = (k) => { const v = new Date(k + "-15T12:00:00Z").toLocaleDateString("es-ES", { month: "long", year: "numeric", timeZone: "UTC" }); return v.charAt(0).toUpperCase() + v.slice(1); };
+    return `<p><strong>${h.length} ${h.length === 1 ? "clase" : "clases"}</strong> en el último año · la última, el ${esc(day(h[0].local))} a las ${esc(h[0].local.slice(11))}</p>
+      <details class="p-box"><summary class="p-sum">Ver por meses</summary>
+        ${months.map((m) => `<p class="p-lbl">${esc(mName(m.k))} · ${m.items.length} ${m.items.length === 1 ? "clase" : "clases"}</p>
+        <p class="small">${m.items.map((x) => `${esc(day(x.local))} ${esc(x.local.slice(11))} (${kind(x)})`).join(" · ")}</p>`).join("")}
+      </details>`;
+  }
+  async function loadHist(id) {
+    try {
+      const r = await api(`/api/admin/students/${id}/history`, { quiet: true });
+      paneCache["hist" + id] = r;
+      const el = document.getElementById("stuHist");
+      if (el && openStudent === id) el.innerHTML = histHtml(r);
+    } catch {}
+  }
   function studentDetail(id) {
     const s = S.students.find((x) => x.id === id);
     if (!s) { openStudent = null; return studentsList(); }
@@ -233,6 +288,10 @@
         <p class="small muted">Ponlo igual que en Stripe. El alumno lo ve en su área con el horario y el enlace de clase.</p>
         ${enr.map((e) => `<div class="p-box">${enrForm(e, id)}</div>`).join("")}
         <details class="p-box"><summary class="p-sum">+ Añadir curso o clases privadas</summary>${enrForm(null, id)}</details>
+      </section>
+      <section class="p-sec">
+        <h3 class="p-h3">Clases dadas</h3>
+        <div id="stuHist">${paneCache["hist" + id] ? histHtml(paneCache["hist" + id]) : `<p class="muted small">Cargando…</p>`}</div>
       </section>
       <section class="p-sec">
         <h3 class="p-h3">Datos</h3>
@@ -276,22 +335,26 @@
         </section>
       </div>`;
   }
+  function renderConv() {
+    const list = document.getElementById("convList");
+    if (!list) return;
+    const lastMine = [...conv].reverse().find((x) => x.sender === "teacher" && !x.state);
+    list.innerHTML = conv.length ? conv.map((x) => `<div class="chat-msg chat-${x.sender}${x.state ? " is-" + x.state : ""}"><div class="chat-b">${richText(x.body)}</div>
+      <div class="chat-t">${x.state === "sending" ? "Enviando…" : x.state === "failed" ? "No se ha enviado. Vuelve a intentarlo." : esc(new Date(x.at).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })) + (lastMine && x.id === lastMine.id && convSeen >= x.id ? " · Visto" : "")}</div></div>`).join("")
+      : `<p class="muted small chat-empty">Todavía no hay mensajes. Escríbele tú el primero.</p>`;
+    list.scrollTop = list.scrollHeight;
+  }
   async function loadConv(reset) {
     clearTimeout(convTimer);
     if (tab !== "mensajes" || !chatUser) return;
     if (reset) { convLast = 0; conv = []; }
     try {
-      const r = await api(`/api/admin/chat/${chatUser}?after=${convLast}`);
-      if (r.messages.length) { conv.push(...r.messages); convLast = r.messages.at(-1).id; }
+      const who = chatUser;
+      const r = await api(`/api/admin/chat/${chatUser}?after=${convLast}`, { quiet: true });
+      if (who !== chatUser) return;
+      if (r.messages.length) { conv = conv.filter((x) => x.state !== "sending"); conv.push(...r.messages); convLast = r.messages.at(-1).id; }
       convSeen = r.seenByOther || 0;
-      const list = document.getElementById("convList");
-      if (list) {
-        const lastMine = [...conv].reverse().find((x) => x.sender === "teacher");
-        list.innerHTML = conv.length ? conv.map((x) => `<div class="chat-msg chat-${x.sender}"><div class="chat-b">${richText(x.body)}</div>
-          <div class="chat-t">${esc(new Date(x.at).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}${lastMine && x.id === lastMine.id && convSeen >= x.id ? " · Visto" : ""}</div></div>`).join("")
-          : `<p class="muted small chat-empty">Todavía no hay mensajes. Escríbele tú el primero.</p>`;
-        list.scrollTop = list.scrollHeight;
-      }
+      renderConv();
       if (r.messages.length) {
         const th = threads.find((x) => x.user_id === chatUser); if (th) th.unread = 0;
         main.querySelector(`[data-thread="${chatUser}"] .p-count`)?.remove();
@@ -306,7 +369,7 @@
   setInterval(async () => {
     if (document.hidden || !S.students) return;
     try {
-      const r = await api("/api/admin/chats");
+      const r = await api("/api/admin/chats", { quiet: true });
       threads = r.chats;
       const n = r.chats.reduce((a, x) => a + (x.user_id === chatUser && tab === "mensajes" ? 0 : x.unread), 0);
       const b = document.getElementById("msgBadge"); if (b) { b.hidden = !n; b.textContent = n || ""; }
@@ -602,7 +665,7 @@
         catch (err) { alert(err.code === "slot_taken" ? "Ese hueco ya no está libre (otra clase lo ocupa). Recházala y proponle otro por el chat." : errText(err)); }
         await refresh(); return show("alumnos");
       }
-      if (d.tab) { openStudent = null; openTask = null; editGroup = null; editTask = null; lastInvite = null; calFrom = null; moving = null; await refresh(); return show(d.tab); }
+      if (d.tab) { openStudent = null; openTask = null; editGroup = null; editTask = null; lastInvite = null; calFrom = null; moving = null; bgRefresh(); return show(d.tab); }
       if ("gconnect" in d) { const r = await api("/api/admin/google/connect", { method: "POST" }); location.href = r.url; return; }
       if ("gdisconnect" in d) {
         if (!confirm("¿Desconectar Google Calendar? Las clases que ya están en tu calendario se quedan, pero dejarán de actualizarse.")) return;
@@ -693,9 +756,14 @@
       }
       if (f.id === "convForm") {
         const i = document.getElementById("convInput"), body = i.value.trim();
-        if (!body) { btn.disabled = false; return; }
-        await api(`/api/admin/chat/${chatUser}`, { method: "POST", json: { body } });
-        i.value = ""; btn.disabled = false; return loadConv();
+        btn.disabled = false;
+        if (!body) return;
+        i.value = "";
+        const tmp = { id: "tmp" + Date.now(), sender: "teacher", body, at: Date.now(), state: "sending" };
+        conv.push(tmp); renderConv();
+        try { await api(`/api/admin/chat/${chatUser}`, { method: "POST", json: { body }, quiet: true }); }
+        catch { tmp.state = "failed"; renderConv(); if (!i.value) i.value = body; return; }
+        return loadConv();
       }
       if (f.classList.contains("p-move")) {
         const [src, ref, orig] = f.dataset.key.split("|");
@@ -743,16 +811,19 @@
   });
 
   tools.addEventListener("click", async (e) => {
-    if (e.target.closest("#logout")) { await api("/api/logout", { method: "POST" }).catch(() => {}); location.href = "/portal/admin/"; }
+    if (e.target.closest("#logout")) { MP.cache.clear(); await api("/api/logout", { method: "POST" }).catch(() => {}); location.href = "/portal/admin/"; }
   });
 
   async function boot() {
-    let me = null;
-    try { me = (await api("/api/me")).user; } catch {}
-    if (me && me.role === "admin") {
-      renderTools(true);
-      await refresh();
-      const gq = new URLSearchParams(location.search).get("google");
+    const gq = new URLSearchParams(location.search).get("google");
+    const cached = MP.cache.get("ov");
+    if (cached?.me?.role === "admin" && !gq) { S = cached; renderTools(true); show(tab); }
+    let fresh = null;
+    try { fresh = await api("/api/admin/overview", cached ? { quiet: true } : {}); } catch (e) { MP.cache.clear(); }
+    if (fresh) {
+      const changed = JSON.stringify(fresh) !== JSON.stringify(cached);
+      S = fresh; MP.cache.set("ov", S);
+      if (!cached || gq) renderTools(true);
       if (gq) {
         history.replaceState(null, "", "/portal/admin/");
         await show("ajustes");
@@ -760,8 +831,12 @@
         alert(texts[gq] || texts.token);
         return;
       }
-      return show(tab);
+      if (!cached) return show(tab);
+      if (changed) { if (["alumnos", "grupos", "ajustes"].includes(tab) && !MP.typing()) show(tab); else updateNav(); }
+      return;
     }
+    let me = null;
+    try { me = (await api("/api/me")).user; } catch {}
     if (me) { location.href = "/portal/"; return; }
     renderTools(false);
     const st = await api("/api/status").catch(() => ({}));
