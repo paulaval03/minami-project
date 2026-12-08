@@ -15,7 +15,13 @@ export const CONFIG = {
     priv4: 50,       // Clases privadas de español: 4 al mes
     priv8: 95        // Clases privadas de español: 8 al mes
   },
-  founder: { enabled: true, seats: "[10–20]" },
+  founder: {
+    enabled: true, seats: "10",
+    // Precio fundador de las privadas (el curso no tiene descuento). Códigos promocionales de Stripe:
+    // la web los añade solos al enlace de pago; en Stripe, cada código limitado a 10 usos.
+    prices: { 4: 40, 8: 80 },
+    codes: { 4: "FUNDADOR4", 8: "FUNDADOR8" }
+  },
 
   // Formularios: pega aquí el endpoint de Formspree o Tally (POST).
   // Vacío = el formulario funciona en modo prueba y no envía nada.
@@ -93,7 +99,7 @@ export const PROGRAMS = [
   { id: "es-b12", lang: "es", level: "B1.2", name: "Speaking with Confidence", price: "es_course", soon: true,
     tag: { es: "La continuación del B1.1", en: "The follow-on from B1.1" },
     for: { es: "Has terminado el B1.1 y quieres seguir ganando soltura antes de dar el salto al B2.", en: "You've finished B1.1 and want to keep building fluency before moving up to B2." },
-    learn: { es: ["[CONTENIDOS B1.2 POR DEFINIR]"], en: ["[B1.2 CONTENT TBD]"] } },
+    learn: { es: ["Temario en preparación"], en: ["Syllabus in preparation"] } },
   { id: "es-b2", lang: "es", level: "B2", name: "Natural Spanish", price: "es_course", soon: true,
     tag: { es: "Fluidez y precisión", en: "Fluency and precision" },
     for: { es: "Ya hablas español y quieres sonar natural en el trabajo, en un debate o en una sobremesa.", en: "You already speak Spanish and want to sound natural at work, in a debate or around the table." },
@@ -150,7 +156,7 @@ export const FAQ = [
   { q: { es: "¿Cómo sé qué nivel tengo?", en: "How do I know my level?" }, a: { es: "Usa el orientador de nivel de esta web para una primera idea. El nivel se confirma antes de empezar.", en: "Use the level finder on this site for a first idea. Your level is confirmed before you start." }, finder: true },
   { q: { es: "¿Puedo empezar desde cero?", en: "Can I start from zero?" }, a: { es: "Sí, tanto en español (A1) como en japonés (N5).", en: "Yes, in both Spanish (A1) and Japanese (N5)." } },
   { q: { es: "Mi nivel de español aún no tiene curso. ¿Qué hago?", en: "My Spanish level doesn't have a course yet. What can I do?" }, a: { es: "Las clases privadas de español cubren todos los niveles, con un temario adaptado a ti.", en: "Private Spanish classes cover every level, with a syllabus built around you." } },
-  { q: { es: "¿En qué idioma son las clases?", en: "What language are classes taught in?" }, a: { es: "Las de español, en español con apoyo en inglés cuando hace falta. Las de japonés, en español con cada vez más japonés.", en: "Spanish classes are in Spanish, with English support when needed. Japanese classes are in Spanish, with more and more Japanese." }, ph: "[CONFIRMAR]" },
+  { q: { es: "¿En qué idioma son las clases?", en: "What language are classes taught in?" }, a: { es: "Las de español, en español con apoyo en inglés o en japonés cuando hace falta. Las de japonés, en español con cada vez más japonés.", en: "Spanish classes are in Spanish, with English or Japanese support when needed. Japanese classes are in Spanish, with more and more Japanese." } },
   { q: { es: "¿Preparáis el DELE o el SIELE?", en: "Do you prepare for the DELE or SIELE?" }, a: { es: "Sí, en las clases privadas de español, si quieres certificarte.", en: "Yes, in private Spanish classes, if you want a certificate." }, ph: "[¿DELE, SIELE O AMBOS?]" },
   { q: { es: "¿Preparáis el JLPT?", en: "Do you prepare for the JLPT?" }, a: { es: "El curso de japonés toma como referencia el JLPT. Hoy está abierto N5; N4 llegará próximamente.", en: "The Japanese course follows the JLPT. N5 is open now; N4 is coming soon." }, ph: "[¿PREPARACIÓN ESPECÍFICA DE EXAMEN?]" },
   { q: { es: "¿Hay clases privadas?", en: "Are there private classes?" }, a: { es: "Sí, de español y para todos los niveles, en clases de 50 minutos: 4 clases al mes por 50 €/mes u 8 clases al mes por 95 €/mes. Puedes contratarlas solas o sumarlas a tu curso de español.", en: "Yes, for Spanish and at every level, in 50-minute classes: 4 classes a month for €50/month or 8 classes a month for €95/month. Take them on their own or add them to your Spanish course." } },
@@ -163,7 +169,7 @@ export const FAQ = [
   { q: { es: "¿Y si no puedo asistir a la masterclass?", en: "What if I can't attend the masterclass?" }, a: { es: "Apúntate igual: te aviso de la siguiente convocatoria.", en: "Sign up anyway: I'll let you know about the next session." }, ph: "[¿SE GRABA Y SE ENVÍA?]" },
   { q: { es: "¿Puedo cambiar de grupo?", en: "Can I change groups?" }, a: { es: "Sí, a otro grupo del mismo nivel, avisando con al menos una semana de antelación y siempre que haya plaza.", en: "Yes, to another group at the same level, with at least one week's notice and subject to availability." } },
   { q: { es: "¿Hay grupos para adolescentes?", en: "Are there groups for teenagers?" }, a: { es: "En japonés, los grupos se separan por edad: 8–12, 13–15, 16–18 y adultos.", en: "In Japanese, groups are split by age: 8–12, 13–15, 16–18 and adults." } },
-  { q: { es: "¿Qué es el precio fundador?", en: "What is the founding price?" }, a: { es: "Un descuento temporal para las primeras plazas del proyecto.", en: "A temporary discount for the project's first places." }, ph: "[DESCUENTO Y DURACIÓN]" }
+  { q: { es: "¿Qué es el precio fundador?", en: "What is the founding price?" }, a: { es: "Un descuento en las clases privadas para las 10 primeras personas que las contraten: 40 € al mes las 4 clases (en vez de 50 €) y 80 € las 8 (en vez de 95 €), mientras mantengan la suscripción. Vale también si las añades a un curso; los cursos no tienen descuento. Se aplica solo al pagar.", en: "A discount on private classes for the first 10 people who sign up for them: €40 a month for 4 classes (instead of €50) and €80 for 8 (instead of €95), for as long as they keep their subscription. It also applies if you add them to a course; courses have no discount. It is applied automatically at checkout." } }
 ];
 
 /* Páginas: URL por idioma, título y descripción. `esOnly` = solo existe en español. */

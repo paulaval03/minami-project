@@ -165,7 +165,9 @@
         if (link) {
           // Stripe Payment Link: una sola suscripción con el curso y, si las hay, las clases privadas
           location.href = link + (link.indexOf("?") > -1 ? "&" : "?") + "prefilled_email=" + encodeURIComponent(form.email.value) +
-            "&client_reference_id=" + encodeURIComponent(key.replace(":", "_") + "_" + D.lang);
+            "&client_reference_id=" + encodeURIComponent(key.replace(":", "_") + "_" + D.lang) +
+            // Precio fundador de las privadas: el código se aplica solo (Stripe lo rechaza si ya se agotó)
+            (D.founder && D.founder.enabled && D.founder.codes && D.founder.codes[a] ? "&prefilled_promo_code=" + encodeURIComponent(D.founder.codes[a]) : "");
           return;
         }
         form.hidden = true;

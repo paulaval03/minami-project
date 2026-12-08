@@ -560,3 +560,12 @@ details.p-box[open] .p-sum{margin-bottom:1rem}
 .course-how dt{font-family:var(--serif);font-weight:600;font-size:1.2rem;margin-bottom:.3rem}
 .course-how dd{margin:0;color:var(--mute)}
 .pcard-more{display:inline-block;margin-top:.9rem;font-size:.95rem}
+
+/* Reserva de tutorías */
+.p-tutday{display:grid;grid-template-columns:minmax(10rem,14rem) 1fr;gap:.6rem 1rem;align-items:center;padding:.7rem 0;border-bottom:1px solid var(--line)}
+.p-tutd::first-letter{text-transform:uppercase}
+.p-tutslots{display:flex;flex-wrap:wrap;gap:.5rem}
+.p-chip{font:500 .95rem var(--sans);padding:.45rem .9rem;border:1px solid var(--ink);background:none;color:var(--ink);cursor:pointer;border-radius:2px;min-height:40px}
+.p-chip:hover:not(:disabled){background:var(--ink);color:var(--paper)}
+.p-chip:disabled{opacity:.4;cursor:not-allowed;border-style:dashed}
+@media (max-width:560px){.p-tutday{grid-template-columns:1fr}}

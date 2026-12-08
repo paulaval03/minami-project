@@ -2,7 +2,7 @@
    Cada horario fijo (grupo o privadas de un alumno) es un evento recurrente en su calendario,
    con los alumnos como invitados. Las clases sueltas canceladas o movidas son excepciones. */
 
-import { TZ, parseSlots, madridToUtc, todayMadrid, expand, capPerMonth } from "./calendar.js";
+import { TZ, parseSlots, madridToUtc, todayMadrid, expand, capPerMonth, madridLocal } from "./calendar.js";
 
 const SCOPE = "https://www.googleapis.com/auth/calendar.events";
 const API = (env) => (env.GOOGLE_API_BASE || "https://www.googleapis.com") + "/calendar/v3/calendars/primary/events";
@@ -291,3 +291,63 @@ export async function allSources(env) {
   return [...set].map((k) => ({ src: k[0], ref: Number(k.slice(1)) }));
 }
 export async function recordError(env, e) { await setS(env, "google_error", e ? `${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC · ${String(e.message || e).slice(0, 250)}` : null); }
+
+/* ---------- Tutorías: un evento suelto por reserva ---------- */
+export async function createBookingEvent(env, { start, minutes, email, title, origin }) {
+  const id = randomId();
+  return gfetch(env, `?sendUpdates=all&conferenceDataVersion=1`, { method: "POST", body: JSON.stringify({
+    id, summary: title, description: `Tutoría individual / One-to-one tutorial\nÁrea de alumnos / Student area: ${origin}/portal/`,
+    start: { dateTime: `${start}:00`, timeZone: TZ }, end: { dateTime: `${start.slice(0, 10)}T${addMinutes(start.slice(11), minutes)}:00`, timeZone: TZ },
+    attendees: [{ email }], guestsCanSeeOtherGuests: false, guestsCanInviteOthers: false, guestsCanModify: false,
+    conferenceData: { createRequest: { requestId: id, conferenceSolutionKey: { type: "hangoutsMeet" } } }, reminders: { useDefault: true }
+  }) });
+}
+export async function deleteBookingEvent(env, eventId) {
+  if (!(await getS(env, "google_token"))) return;
+  await gfetch(env, `/${eventId}?sendUpdates=all`, { method: "DELETE" });
+}
+
+/* ---------- De Google al panel: clases canceladas o movidas directamente en Google Calendar ---------- */
+const toLocal = (t) => t?.dateTime ? madridLocal(Date.parse(t.dateTime)) : null;
+export async function pollGoogleChanges(env) {
+  const since = Number(await getS(env, "google_poll")) || Date.now() - 864e5;
+  const startedAt = Date.now();
+  const { results: series } = await env.DB.prepare(`SELECT src, ref_id, slot, event_id FROM gcal_events`).all();
+  const bySeries = new Map(series.map((r) => [r.event_id, r]));
+  let pageToken = "", pages = 0, changes = 0;
+  do {
+    const q = new URLSearchParams({ updatedMin: new Date(since - 120e3).toISOString(), showDeleted: "true", singleEvents: "false", maxResults: "250" });
+    if (pageToken) q.set("pageToken", pageToken);
+    const res = await gfetch(env, `?${q}`);
+    for (const it of res.items || []) {
+      // Una clase suelta de una serie (grupo o privadas)
+      const ser = it.recurringEventId && bySeries.get(it.recurringEventId);
+      if (ser && it.originalStartTime) {
+        const orig = toLocal(it.originalStartTime);
+        if (!orig) continue;
+        const now_ = toLocal(it.start);
+        if (it.status === "cancelled") {
+          await env.DB.prepare(`INSERT INTO session_changes (src, ref_id, orig, status, new_start, created_at) VALUES (?, ?, ?, 'cancelled', NULL, ?)
+            ON CONFLICT(src, ref_id, orig) DO UPDATE SET status = 'cancelled', new_start = NULL`).bind(ser.src, ser.ref_id, orig, Date.now()).run();
+        } else if (now_ && now_ !== orig) {
+          await env.DB.prepare(`INSERT INTO session_changes (src, ref_id, orig, status, new_start, created_at) VALUES (?, ?, ?, 'moved', ?, ?)
+            ON CONFLICT(src, ref_id, orig) DO UPDATE SET status = 'moved', new_start = excluded.new_start`).bind(ser.src, ser.ref_id, orig, now_, Date.now()).run();
+        } else {
+          await env.DB.prepare(`DELETE FROM session_changes WHERE src = ? AND ref_id = ? AND orig = ?`).bind(ser.src, ser.ref_id, orig).run();
+        }
+        changes++;
+        continue;
+      }
+      // Una tutoría borrada o movida en Google
+      const bk = await env.DB.prepare(`SELECT * FROM bookings WHERE gcal_id = ? AND status = 'booked'`).bind(it.id).first();
+      if (bk) {
+        if (it.status === "cancelled") await env.DB.prepare(`UPDATE bookings SET status = 'cancelled', cancelled_by = 'teacher' WHERE id = ?`).bind(bk.id).run();
+        else { const st = toLocal(it.start); if (st && st !== bk.start) await env.DB.prepare(`UPDATE bookings SET start = ? WHERE id = ?`).bind(st, bk.id).run().catch(() => {}); }
+        changes++;
+      }
+    }
+    pageToken = res.nextPageToken || "";
+  } while (pageToken && ++pages < 10);
+  await setS(env, "google_poll", String(startedAt));
+  return changes;
+}

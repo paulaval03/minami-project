@@ -1,6 +1,6 @@
 import { CONFIG, PROGRAMS } from "../src/data/site.js";
-import { parseSlots, slotsText, expand, buildIcs, todayMadrid, capPerMonth } from "./calendar.js";
-import { GOOGLE_SCHEMA, googleConfigured, googleStatus, googleConnectUrl, googleCallback, googleDisconnect, syncSource, syncSessionChange, allSources, recordError } from "./google.js";
+import { parseSlots, slotsText, expand, buildIcs, todayMadrid, capPerMonth, madridToUtc, madridLocal } from "./calendar.js";
+import { GOOGLE_SCHEMA, googleConfigured, googleStatus, googleConnectUrl, googleCallback, googleDisconnect, syncSource, syncSessionChange, allSources, recordError, createBookingEvent, deleteBookingEvent, pollGoogleChanges } from "./google.js";
 /* MINAMI PROJECT — Worker del área de alumnos.
    Sirve la web estática (env.ASSETS) y la API del portal en /api/*.
    Datos: D1 (env.DB). Archivos: Workers KV (env.FILES). */
@@ -34,6 +34,9 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS session_changes (src TEXT NOT NULL, ref_id INTEGER NOT NULL, orig TEXT NOT NULL, status TEXT NOT NULL,
      new_start TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (src, ref_id, orig))`,
   ...GOOGLE_SCHEMA,
+  `CREATE TABLE IF NOT EXISTS bookings (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, start TEXT NOT NULL,
+     minutes INTEGER NOT NULL DEFAULT 30, status TEXT NOT NULL DEFAULT 'booked', cancelled_by TEXT, gcal_id TEXT, meet TEXT, created_at INTEGER NOT NULL)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS ux_book_start ON bookings(start) WHERE status = 'booked'`,
   `CREATE INDEX IF NOT EXISTS ix_enr_user ON enrollments(user_id)`,
   `CREATE INDEX IF NOT EXISTS ix_sess_user ON sessions(user_id)`,
   `CREATE INDEX IF NOT EXISTS ix_fail ON login_fails(email, ts)`
@@ -61,7 +64,8 @@ async function ensureSchema(db) {
 async function getSettings(env) {
   const { results } = await env.DB.prepare(`SELECT key, value FROM settings`).all();
   const o = Object.fromEntries(results.map((r) => [r.key, r.value]));
-  return { booking_url: o.booking_url || "", notify_email: o.notify_email || env.NOTIFY_EMAIL || "hola@minami-project.com" };
+  return { booking_url: o.booking_url || "", notify_email: o.notify_email || env.NOTIFY_EMAIL || "hola@minami-project.com",
+    tutor_slots: parseSlots(o.tutor_slots || "[]") };
 }
 
 /* ---------- Utilidades ---------- */
@@ -287,10 +291,19 @@ async function loadSessions(env, userId, from, to) {
     const ss = capPerMonth(all, e.private_n).kept.filter((x) => x.orig.slice(0, 10) >= from);
     ss.forEach((x) => out.push({ ...x, kind: "private", enr: e, program: e.program, meet: e.private_meet, who: e.learner || e.u_name }));
   }
+  // Tutorías reservadas
+  const bq = userId
+    ? env.DB.prepare(`SELECT b.*, u.name AS u_name, u.learner FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.user_id = ? AND b.status = 'booked' AND b.start >= ? AND b.start <= ?`).bind(userId, from, to + "T23:59")
+    : env.DB.prepare(`SELECT b.*, u.name AS u_name, u.learner FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.status = 'booked' AND b.start >= ? AND b.start <= ?`).bind(from, to + "T23:59");
+  for (const b of (await bq.all()).results) {
+    out.push({ uid: `b${b.id}`, src: "b", ref: b.id, orig: b.start, local: b.start, minutes: b.minutes, status: "scheduled",
+      startMs: madridToUtc(b.start), kind: "tutoring", program: null, meet: b.meet || "", who: b.learner || b.u_name });
+  }
   return out.sort((a, b) => a.startMs - b.startMs);
 }
 function sessionTitle(x, lang, forTeacher, learner) {
   const en = lang === "en";
+  if (x.kind === "tutoring") return forTeacher ? `Tutoría · ${x.who}` : (learner ? learner + " · " : "") + (en ? "One-to-one tutorial" : "Tutoría individual");
   if (forTeacher) return x.kind === "group" ? `${x.group.name} (grupo)` : `Privada · ${x.who}`;
   const p = PROGRAMS.find((q) => q.id === x.program) || {};
   const base = x.kind === "group"
@@ -337,6 +350,39 @@ MAIL.session = (lang, name, status, orig, moved) => {
       ? [en ? `Hi ${name},` : `Hola, ${name}:`, en ? `The class on ${fmtWhen(orig, lang)} has been moved to ${fmtWhen(moved, lang)}.` : `La clase del ${fmtWhen(orig, lang)} se ha cambiado al ${fmtWhen(moved, lang)}.`]
       : [en ? `Hi ${name},` : `Hola, ${name}:`, en ? `The class on ${fmtWhen(orig, lang)} goes ahead as usual.` : `La clase del ${fmtWhen(orig, lang)} se mantiene en su horario de siempre.`];
   return { subject: status === "cancelled" ? (en ? "Class cancelled" : "Clase cancelada") : status === "moved" ? (en ? "Class rescheduled" : "Cambio de hora de clase") : (en ? "Class back on" : "Clase restablecida"), lines };
+};
+
+/* ---------- Tutorías: huecos libres y cupo mensual ---------- */
+const TUTOR_PER_COURSE = 2, TUTOR_DAYS = 21, TUTOR_NOTICE_H = 24;
+async function tutorQuota(env, userId) {
+  const r = await env.DB.prepare(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ? AND program != 'private'`).bind(userId).first();
+  return r.n * TUTOR_PER_COURSE;
+}
+async function tutorUsed(env, userId) {
+  const { results } = await env.DB.prepare(`SELECT substr(start, 1, 7) AS mo, COUNT(*) AS n FROM bookings WHERE user_id = ? AND status = 'booked' GROUP BY mo`).bind(userId).all();
+  return Object.fromEntries(results.map((r) => [r.mo, r.n]));
+}
+async function tutorFree(env) {
+  const st = await getSettings(env);
+  if (!st.tutor_slots.length) return [];
+  const today = todayMadrid(), to = isoDay(Date.parse(today) + TUTOR_DAYS * 864e5);
+  const minMs = Date.now() + TUTOR_NOTICE_H * 3600e3;
+  const cands = expand({ src: "t", ref: 0, slots: st.tutor_slots, start: null, end: null, from: today, to, changes: null }).filter((x) => x.startMs >= minMs);
+  const busy = (await loadSessions(env, null, today, to)).filter((x) => x.status !== "cancelled");
+  return cands.filter((c) => {
+    const a = c.startMs, b = c.startMs + c.minutes * 6e4;
+    return !busy.some((x) => a < x.startMs + x.minutes * 6e4 && x.startMs < b);
+  }).map((c) => ({ start: c.orig, startMs: c.startMs, minutes: c.minutes }));
+}
+async function cancelBooking(env, ctx, url, b, by) {
+  await env.DB.prepare(`UPDATE bookings SET status = 'cancelled', cancelled_by = ? WHERE id = ?`).bind(by, b.id).run();
+  if (b.gcal_id) ctx.waitUntil(deleteBookingEvent(env, b.gcal_id).catch((e) => recordError(env, e)));
+}
+MAIL.tutoring = (lang, name, kind, start, meet) => {
+  const en = lang === "en";
+  const when = new Date(start + ":00Z").toLocaleDateString(en ? "en-GB" : "es-ES", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }) + (en ? ` at ${start.slice(11)} (Spain time)` : ` a las ${start.slice(11)} (hora de España)`);
+  if (kind === "booked") return { subject: en ? "Tutorial booked" : "Tutoría reservada", lines: [en ? `Hi ${name},` : `Hola, ${name}:`, en ? `Your 30-minute tutorial is booked for ${when}.` : `Tu tutoría de 30 minutos está reservada para el ${when}.`, meet ? `Google Meet: ${meet}` : (en ? "You'll find the class link in your student area." : "Tienes el enlace en tu área de alumno.")] };
+  return { subject: en ? "Tutorial cancelled" : "Tutoría cancelada", lines: [en ? `Hi ${name},` : `Hola, ${name}:`, en ? `Your teacher has cancelled the tutorial on ${when}. It doesn't count towards your monthly tutorials: you can book another one in your student area.` : `Tu profesora ha cancelado la tutoría del ${when}. No cuenta para tus tutorías del mes: puedes reservar otra en tu área de alumno.`] };
 };
 
 /* ---------- Google Calendar: lanzar sincronizaciones en segundo plano ---------- */
@@ -705,6 +751,53 @@ async function api(req, env, url, ctx) {
     });
   }
 
+  if (path === "/api/tutorias" && m === "GET") {
+    const st = await getSettings(env);
+    const quota = await tutorQuota(env, user.id);
+    const { results: mine } = await env.DB.prepare(`SELECT id, start, minutes, meet FROM bookings WHERE user_id = ? AND status = 'booked' AND start >= ? ORDER BY start`).bind(user.id, todayMadrid()).all();
+    return json({ enabled: st.tutor_slots.length > 0 && quota > 0, quota, used: await tutorUsed(env, user.id), noticeHours: TUTOR_NOTICE_H,
+      mine: mine.map((b) => ({ ...b, startMs: madridToUtc(b.start), canCancel: madridToUtc(b.start) - Date.now() >= TUTOR_NOTICE_H * 3600e3 })),
+      free: quota > 0 ? await tutorFree(env) : [] });
+  }
+  if (path === "/api/tutorias" && m === "POST") {
+    const b = await body(req);
+    const start = str(b.start, 16);
+    const quota = await tutorQuota(env, user.id);
+    if (!quota) return err(403, "no_tutorials");
+    const free = await tutorFree(env);
+    const slot = free.find((x) => x.start === start);
+    if (!slot) return err(409, "slot_taken");
+    const used = (await tutorUsed(env, user.id))[start.slice(0, 7)] || 0;
+    if (used >= quota) return err(409, "quota_full");
+    let id;
+    try {
+      id = (await env.DB.prepare(`INSERT INTO bookings (user_id, start, minutes, created_at) VALUES (?, ?, ?, ?) RETURNING id`).bind(user.id, start, slot.minutes, now()).first()).id;
+    } catch { return err(409, "slot_taken"); }
+    const google = (await googleStatus(env)).connected;
+    ctx.waitUntil((async () => {
+      let meet = "";
+      if (google) {
+        try {
+          const ev = await createBookingEvent(env, { start, minutes: slot.minutes, email: user.email, title: `MINAMI · Tutoría / Tutorial · ${user.learner || user.name}`, origin: url.origin });
+          meet = ev.hangoutLink || "";
+          await env.DB.prepare(`UPDATE bookings SET gcal_id = ?, meet = ? WHERE id = ?`).bind(ev.id, meet, id).run();
+        } catch (e) { await recordError(env, e); }
+      } else {
+        await sendMail(env, { to: user.email, name: user.name, ...MAIL.tutoring(user.lang, firstName(user), "booked", start, ""), button: { label: user.lang === "en" ? "Open student area" : "Abrir el área de alumnos", url: portalUrl(url.origin, user.lang) } });
+      }
+      await notifyTeacher(env, `Tutoría reservada: ${user.learner || user.name}`, [`${user.name}${user.learner ? ` (${user.learner})` : ""} ha reservado una tutoría el ${start.replace("T", " a las ")} (hora de España).`, meet ? `Google Meet: ${meet}` : ""].filter(Boolean), url.origin);
+    })());
+    return json({ ok: true, id });
+  }
+  if (seg[0] === "tutorias" && seg[2] === "cancel" && m === "POST") {
+    const bk = await env.DB.prepare(`SELECT * FROM bookings WHERE id = ? AND user_id = ? AND status = 'booked'`).bind(Number(seg[1]), user.id).first();
+    if (!bk) return err(404, "not_found");
+    if (madridToUtc(bk.start) - Date.now() < TUTOR_NOTICE_H * 3600e3) return err(409, "too_late");
+    await cancelBooking(env, ctx, url, bk, "student");
+    ctx.waitUntil(notifyTeacher(env, `Tutoría cancelada: ${user.learner || user.name}`, [`${user.name} ha cancelado su tutoría del ${bk.start.replace("T", " a las ")} (hora de España). Ese hueco vuelve a estar libre.`], url.origin));
+    return json({ ok: true });
+  }
+
   if (seg[0] === "assignments" && seg[2] === "submit" && m === "POST") {
     const a = await canSeeItem(env, "assignments", Number(seg[1]), user.id);
     if (!a) return err(404, "not_found");
@@ -809,11 +902,13 @@ async function api(req, env, url, ctx) {
   if (R[0] === "settings" && m === "PUT") {
     const b = await body(req);
     const booking = str(b.booking_url, 500), notify = str(b.notify_email, 200).toLowerCase();
+    const tslots = JSON.stringify(parseSlots(b.tutor_slots).map((x) => ({ ...x, m: 30 })));
     if (booking && !validUrl(booking)) return err(400, "invalid_url");
     if (notify && !validEmail(notify)) return err(400, "invalid");
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('booking_url', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(booking),
-      env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('notify_email', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(notify)
+      env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('notify_email', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(notify),
+      env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('tutor_slots', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(tslots)
     ]);
     return json({ ok: true });
   }
@@ -947,6 +1042,14 @@ async function api(req, env, url, ctx) {
   }
   if (R[0] === "sessions" && m === "POST") {
     const b = await body(req);
+    if (b.src === "b") {
+      if (b.action !== "cancel") return err(400, "invalid");
+      const bk = await env.DB.prepare(`SELECT b.*, u.email, u.name, u.lang FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.id = ? AND b.status = 'booked'`).bind(intOrNull(b.ref)).first();
+      if (!bk) return err(404, "not_found");
+      await cancelBooking(env, ctx, url, bk, "teacher");
+      if (!bk.gcal_id && mailEnabled(env)) ctx.waitUntil(sendMail(env, { to: bk.email, name: bk.name, ...MAIL.tutoring(bk.lang, firstName(bk), "cancelled", bk.start), button: { label: bk.lang === "en" ? "Open student area" : "Abrir el área de alumnos", url: portalUrl(url.origin, bk.lang) } }));
+      return json({ ok: true });
+    }
     const src = b.src === "g" || b.src === "e" ? b.src : null, ref = intOrNull(b.ref), orig = str(b.orig, 16);
     const okLocal = (v) => /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(v || "");
     if (!src || !ref || !okLocal(orig) || !["cancel", "move", "restore"].includes(b.action)) return err(400, "invalid");
@@ -1067,6 +1170,14 @@ async function api(req, env, url, ctx) {
 }
 
 export default {
+  // Cada 15 minutos: trae las clases que se hayan cancelado o movido directamente en Google Calendar
+  async scheduled(event, env, ctx) {
+    try {
+      await ensureSchema(env.DB);
+      if (!(await googleStatus(env)).connected) return;
+      await pollGoogleChanges(env);
+    } catch (e) { console.error(e); await recordError(env, e); }
+  },
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (url.pathname.startsWith("/api/")) {

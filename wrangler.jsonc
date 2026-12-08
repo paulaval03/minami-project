@@ -12,5 +12,7 @@
   "d1_databases": [{ "binding": "DB", "database_name": "minami-portal" }],
   // Archivos del área de alumnos (materiales, tareas y correcciones).
   "kv_namespaces": [{ "binding": "FILES" }],
+  // Cada 15 minutos trae al panel los cambios hechos directamente en Google Calendar
+  "triggers": { "crons": ["*/15 * * * *"] },
   "observability": { "enabled": true }
 }

@@ -9,7 +9,8 @@ const ph = (s) => (s ? ` <span class="ph">${esc(s)}</span>` : "");
 
 export const eur = (n, lang) => (lang === "es" ? `${n} €` : `€${n}`);
 export const perMonth = (n, lang) => eur(n, lang) + (lang === "es" ? "/mes" : "/month");
-export const priceText = (key, lang) => (CONFIG.prices[key] == null ? "" : perMonth(CONFIG.prices[key], lang));
+const priceOf = (key) => key === "founder4" ? CONFIG.founder?.prices?.[4] : key === "founder8" ? CONFIG.founder?.prices?.[8] : CONFIG.prices[key];
+export const priceText = (key, lang) => (priceOf(key) == null ? "" : perMonth(priceOf(key), lang));
 export const soonLabel = (lang) => (lang === "es" ? "Próximamente" : "Coming soon");
 export const addonLabel = (n, lang) => {
   const p = CONFIG.prices[n === 4 ? "priv4" : "priv8"];

@@ -38,7 +38,12 @@
       consentReq: "Para continuar, marca la casilla de autorización.", curUnit: "Vais por la", next: "Próximas clases", noNext: "No hay clases programadas en las próximas semanas.", cancelled: "Cancelada", movedTag: "Cambiada de hora",
       yourTime: "Horas en tu zona horaria", groupClass: "Clase en grupo", privClass: "Clase privada", addCal: "Añadir a tu calendario",
       addCalHelp: "Suscríbete una vez y tus clases aparecerán en tu calendario, con el enlace de Meet. Si una clase se cancela o cambia, se actualiza sola (Google puede tardar unas horas).",
-      gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copiar enlace", copied: "Copiado", join: "Entrar", invites: (e) => `Recibes las clases como invitaciones de calendario en ${e}. Acéptalas y aparecerán en tu calendario; si una clase cambia, se actualiza sola.`, curUnitMe: "Vas por la", book: "Reservar tutoría", bookHelp: "Reserva tus 2 tutorías de 30 min del mes."
+      gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copiar enlace", copied: "Copiado", join: "Entrar",
+      tutTitle: "Tutorías", tutLeft: (n, q, mo) => `Te quedan ${n} de ${q} tutorías en ${mo}.`, tutMine: "Tus tutorías reservadas", tutPick: "Elige un hueco",
+      tutNone: "No hay huecos libres en las próximas 3 semanas. Escribe a tu profesora si lo necesitas.", tutBook: "Reservar", tutConfirm: (w) => `¿Reservar la tutoría del ${w}?`,
+      tutCancel: "Cancelar", tutCancelQ: "¿Cancelar esta tutoría? El hueco quedará libre para otra persona.", tutTooLate: "Quedan menos de 24 horas: ya no se puede cancelar desde aquí. Escribe a tu profesora.",
+      tutTaken: "Ese hueco acaba de reservarse. Elige otro.", tutFull: "Ya has reservado todas tus tutorías de ese mes.", tutRule: (h) => `Duración: 30 min. Puedes cancelar hasta ${h} horas antes.`,
+      tutMonthFull: "completo", tutOk: "Tutoría reservada. Te llegará la invitación con el enlace de Meet.", invites: (e) => `Recibes las clases como invitaciones de calendario en ${e}. Acéptalas y aparecerán en tu calendario; si una clase cambia, se actualiza sola.`, curUnitMe: "Vas por la", book: "Reservar tutoría", bookHelp: "Reserva tus 2 tutorías de 30 min del mes."
     },
     en: {
       area: "Student area", login: "Sign in", email: "Email", password: "Password", logout: "Sign out",
@@ -67,12 +72,17 @@
       consentReq: "To continue, tick the authorisation box.", curUnit: "Currently on", next: "Upcoming classes", noNext: "No classes scheduled in the coming weeks.", cancelled: "Cancelled", movedTag: "Rescheduled",
       yourTime: "Times shown in your time zone", groupClass: "Group class", privClass: "Private class", addCal: "Add to your calendar",
       addCalHelp: "Subscribe once and your classes will appear in your calendar with the Meet link. If a class is cancelled or moved, it updates by itself (Google may take a few hours).",
-      gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copy link", copied: "Copied", join: "Join", invites: (e) => `You get your classes as calendar invitations at ${e}. Accept them and they'll appear in your calendar; if a class changes, it updates by itself.`, curUnitMe: "You're on", book: "Book a tutorial", bookHelp: "Book your two 30-min tutorials this month."
+      gcal: "Google Calendar", ical: "Apple / Outlook", copyLink: "Copy link", copied: "Copied", join: "Join",
+      tutTitle: "Tutorials", tutLeft: (n, q, mo) => `You have ${n} of ${q} tutorials left in ${mo}.`, tutMine: "Your booked tutorials", tutPick: "Pick a time",
+      tutNone: "No free times in the next 3 weeks. Write to your teacher if you need one.", tutBook: "Book", tutConfirm: (w) => `Book the tutorial on ${w}?`,
+      tutCancel: "Cancel", tutCancelQ: "Cancel this tutorial? The time will be free for someone else.", tutTooLate: "Less than 24 hours left: it can't be cancelled here. Write to your teacher.",
+      tutTaken: "That time has just been booked. Pick another one.", tutFull: "You've already booked all your tutorials for that month.", tutRule: (h) => `Length: 30 min. You can cancel up to ${h} hours before.`,
+      tutMonthFull: "full", tutOk: "Tutorial booked. You'll get the invitation with the Meet link.", invites: (e) => `You get your classes as calendar invitations at ${e}. Accept them and they'll appear in your calendar; if a class changes, it updates by itself.`, curUnitMe: "You're on", book: "Book a tutorial", bookHelp: "Book your two 30-min tutorials this month."
     }
   };
   const t = (k, ...a) => { const v = T[lang][k]; return typeof v === "function" ? v(...a) : v; };
 
-  let me = null, data = null, status = {}, calUrl = "";
+  let me = null, data = null, status = {}, calUrl = "", tut = null, tutPick = null;
 
   function setLang(l, persist = true) {
     lang = l;
@@ -202,7 +212,7 @@
           ${e.current_unit ? `<p class="p-unitnow">${t(me.learner ? "curUnit" : "curUnitMe")} <strong>${esc(t("unit", e.current_unit))}</strong></p>` : ""}
           <div class="btn-row p-row">
             ${e.group && e.group.meet_url ? `<a class="btn btn-ink" href="${esc(safeUrl(e.group.meet_url))}" target="_blank" rel="noopener">${t("joinClass")}</a>` : ""}
-            ${data.booking_url ? `<a class="btn" href="${esc(safeUrl(data.booking_url))}" target="_blank" rel="noopener" title="${esc(t("bookHelp"))}">${t("book")}</a>` : ""}
+            ${data.booking_url && !(tut && tut.enabled) ? `<a class="btn" href="${esc(safeUrl(data.booking_url))}" target="_blank" rel="noopener" title="${esc(t("bookHelp"))}">${t("book")}</a>` : ""}
           </div>` : ""}
         ${e.private_n ? `
           <dl class="p-dl">
@@ -261,6 +271,34 @@
       </div>`).join("");
   }
 
+  function tutBlock() {
+    if (!tut || !tut.enabled) return "";
+    const L = lang === "en" ? "en-GB" : "es-ES";
+    const moKey = (ms) => { const d = new Date(ms); return d.toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" }).slice(0, 7); };
+    const moName = (key) => new Date(key + "-15T12:00:00Z").toLocaleDateString(L, { month: "long" });
+    const left = (key) => Math.max(0, tut.quota - (tut.used[key] || 0));
+    const nowKey = moKey(Date.now());
+    const dayKey = (ms) => new Date(ms).toLocaleDateString(L, { weekday: "long", day: "numeric", month: "long" });
+    const time = (ms) => new Date(ms).toLocaleTimeString(L, { hour: "2-digit", minute: "2-digit" });
+    const byDay = new Map();
+    tut.free.forEach((x) => { const k = dayKey(x.startMs); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(x); });
+    return `
+      <section class="p-sec" id="tutorias">
+        <h2 class="p-h2">${t("tutTitle")}</h2>
+        <p>${esc(t("tutLeft", left(nowKey), tut.quota, moName(nowKey)))} <span class="muted small">${esc(t("tutRule", tut.noticeHours))}</span></p>
+        <p class="p-msg" id="tutMsg" role="status"></p>
+        ${tut.mine.length ? `<p class="p-lbl">${t("tutMine")}</p><ul class="p-next">${tut.mine.map((b) => `
+          <li><span><strong>${esc(dayKey(b.startMs))} · ${esc(time(b.startMs))}</strong></span>
+            <span>${b.meet ? `<a class="link" href="${esc(safeUrl(b.meet))}" target="_blank" rel="noopener">${t("join")}</a> · ` : ""}${b.canCancel ? `<button type="button" class="link p-linkbtn" data-tut-cancel="${b.id}">${t("tutCancel")}</button>` : ""}</span></li>`).join("")}</ul>` : ""}
+        <p class="p-lbl" style="margin-top:1.4rem">${t("tutPick")} <span class="muted small">(${esc(t("yourTime"))})</span></p>
+        ${byDay.size ? [...byDay.entries()].map(([d, list]) => `
+          <div class="p-tutday"><span class="p-tutd">${esc(d)}</span><div class="p-tutslots">${list.map((x) => {
+            const full = left(moKey(x.startMs)) <= 0;
+            return `<button type="button" class="p-chip" data-tut-book="${esc(x.start)}" data-ms="${x.startMs}" ${full ? "disabled" : ""} title="${full ? esc(t("tutMonthFull")) : ""}">${esc(time(x.startMs))}</button>`;
+          }).join("")}</div></div>`).join("") : `<p class="muted">${t("tutNone")}</p>`}
+      </section>`;
+  }
+
   function nextBlock() {
     const up = data.upcoming || [];
     const hasSlots = up.length > 0;
@@ -302,6 +340,7 @@
         ${DATA.stripePortal ? `<p class="p-manage"><a class="link" href="${esc(safeUrl(DATA.stripePortal))}" target="_blank" rel="noopener">${t("manage")}</a><span class="muted small"> · ${t("manageHelp")}</span></p>` : ""}
       </section>
       ${nextBlock()}
+      ${tutBlock()}
       <section class="p-sec">
         <h2 class="p-h2">${t("tasks")}${pending ? ` <span class="p-count">${pending}</span>` : ""}</h2>
         ${tasks.length ? tasks.map(taskItem).join("") : `<p class="muted">${t("noTasks")}</p>`}
@@ -325,8 +364,8 @@
   }
 
   async function loadDashboard() {
-    const [d, c] = await Promise.all([api("/api/student"), api("/api/calendar").catch(() => ({}))]);
-    data = d; calUrl = c.url || "";
+    const [d, c, tt] = await Promise.all([api("/api/student"), api("/api/calendar").catch(() => ({})), api("/api/tutorias").catch(() => null)]);
+    data = d; calUrl = c.url || ""; tut = tt;
     viewDashboard();
   }
 
@@ -361,6 +400,30 @@
   });
 
   main.addEventListener("click", async (e) => {
+    const tb = e.target.closest("[data-tut-book]"), tc = e.target.closest("[data-tut-cancel]");
+    if (tb || tc) {
+      const L = lang === "en" ? "en-GB" : "es-ES";
+      try {
+        if (tb) {
+          const w = new Date(Number(tb.dataset.ms)).toLocaleString(L, { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+          if (!confirm(t("tutConfirm", w))) return;
+          tb.disabled = true;
+          await api("/api/tutorias", { method: "POST", json: { start: tb.dataset.tutBook } });
+        } else {
+          if (!confirm(t("tutCancelQ"))) return;
+          await api(`/api/tutorias/${tc.dataset.tutCancel}/cancel`, { method: "POST" });
+        }
+        tut = await api("/api/tutorias"); viewDashboard();
+        const m = document.getElementById("tutMsg"); if (tb && m) msg(m, t("tutOk"), true);
+        document.getElementById("tutorias")?.scrollIntoView({ block: "start" });
+      } catch (err) {
+        tut = await api("/api/tutorias").catch(() => tut); viewDashboard();
+        const m = document.getElementById("tutMsg");
+        msg(m, err.code === "slot_taken" ? t("tutTaken") : err.code === "quota_full" ? t("tutFull") : err.code === "too_late" ? t("tutTooLate") : t("error"));
+        document.getElementById("tutorias")?.scrollIntoView({ block: "start" });
+      }
+      return;
+    }
     const b = e.target.closest("[data-copy]");
     if (!b) return;
     try { await navigator.clipboard.writeText(b.dataset.copy); } catch {}

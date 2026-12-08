@@ -78,3 +78,9 @@ Cada cambio que subas a GitHub se publica solo.
 - Secrets `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` (cliente OAuth de tipo «Aplicación web», público «Interno», URI de redirección `https://minami-project.com/api/google/callback`, API de Google Calendar activada).
 - En el panel: Ajustes → «Conectar con Google Calendar». Cada horario fijo es un evento recurrente en el calendario principal de la cuenta conectada, con los alumnos como invitados (sin ver a los demás). Las clases sueltas canceladas o movidas se aplican como excepciones. Si un grupo no tiene enlace de Meet, Google crea uno y se guarda.
 - Código: `worker/google.js`.
+
+### Tutorías y sincronización con Google
+
+- Huecos de tutoría: panel → Ajustes. Cada alumno de curso reserva como máximo 2 al mes por curso, con 24 h de antelación; los huecos que coinciden con una clase no se ofrecen. Tabla `bookings`.
+- Tarea programada cada 15 min (`triggers.crons` en `wrangler.jsonc`): trae al panel las clases sueltas canceladas o movidas directamente en Google Calendar, y las tutorías borradas o movidas allí.
+- Precio fundador: `CONFIG.founder` (precios y códigos promocionales de Stripe). La web añade `prefilled_promo_code` al enlace de pago cuando hay privadas.

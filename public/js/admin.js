@@ -267,7 +267,7 @@
           <span class="p-sess-t">${esc(x.local.slice(11))}</span>
           <span class="p-sess-n">${esc(x.title)} <span class="muted small">· ${x.minutes} min</span> ${st}</span>
           <span class="p-nowrap">
-            ${x.status === "scheduled" ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}">Cancelar</button> · <button type="button" class="link p-linkbtn" data-sess-move="${esc(key)}">Mover</button>`
+            ${x.kind === "tutoring" ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}">Cancelar</button>` : x.status === "scheduled" ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}">Cancelar</button> · <button type="button" class="link p-linkbtn" data-sess-move="${esc(key)}">Mover</button>`
               : `<button type="button" class="link p-linkbtn" data-sess-restore="${esc(key)}">Deshacer</button>`}
           </span>
           ${moving === key ? `
@@ -303,10 +303,11 @@
     return `
       <section class="p-sec"><h2 class="p-h2">Ajustes</h2>
         <form id="settingsForm" class="p-form p-grid" novalidate>
-          <div class="full"><label>Enlace para reservar tutorías</label><input name="booking_url" value="${esc(st.booking_url || "")}" placeholder="https://calendar.app.google/…">
-            <p class="small muted p-hint">Tu página de citas de Google Calendar u otra. Los alumnos de curso verán el botón «Reservar tutoría». Vacío = no se muestra.</p></div>
+          ${slotsEditor(st.tutor_slots, 30, "Huecos para tutorías (30 min cada uno)")}
+          <p class="full small muted p-hint" style="margin-top:-.6rem">Cada hueco es una tutoría de 30 min que se repite cada semana. Los alumnos de curso reservan desde su área, como máximo 2 al mes por curso y con 24 h de antelación; los huecos que coincidan con una clase tuya no se ofrecen. Vacío = no hay reserva de tutorías.</p>
+          <input type="hidden" name="booking_url" value="${esc(st.booking_url || "")}">
           <div class="full"><label>Email donde recibes los avisos</label><input name="notify_email" type="email" value="${esc(st.notify_email || "")}">
-            <p class="small muted p-hint">Entregas nuevas, matrículas, bajas y pagos fallidos.</p></div>
+            <p class="small muted p-hint">Entregas nuevas, tutorías reservadas o canceladas, matrículas, cambios de plan, bajas y pagos fallidos.</p></div>
           <p class="p-msg full" role="alert"></p>
           <div class="full"><button class="btn btn-ink" type="submit">Guardar</button></div>
         </form>
@@ -607,7 +608,7 @@
         moving = null; return show("calendario");
       }
       if (f.id === "settingsForm") {
-        await api("/api/admin/settings", { method: "PUT", json: { booking_url: el.booking_url.value, notify_email: el.notify_email.value } });
+        await api("/api/admin/settings", { method: "PUT", json: { booking_url: el.booking_url.value, notify_email: el.notify_email.value, tutor_slots: readSlots(f) } });
         await refresh(); show("ajustes"); return;
       }
       if (f.id === "groupForm") {

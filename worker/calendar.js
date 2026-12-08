@@ -118,3 +118,9 @@ export function capPerMonth(list, n) {
   }
   return { kept, dropped };
 }
+
+/* Instante (ms) → "YYYY-MM-DDTHH:MM" en hora de España */
+export function madridLocal(ms) {
+  const p = Object.fromEntries(fmt.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
