@@ -43,6 +43,63 @@
     $("[data-buy]", card).href = contactUrl({ lang: "es", program: card.dataset.course, addon: r.value, intent: "book" });
   });
 
+  /* ---------- Grupos abiertos en la página de cada curso: horario en la hora del visitante y plazas libres ---------- */
+  var gSec = $("[data-groups]");
+  if (gSec && window.fetch) {
+    fetch("/api/public/groups").then(function (r) { return r.ok ? r.json() : { groups: [] }; }).then(function (res) {
+      var list = res.groups.filter(function (g) { return g.program === gSec.dataset.groups; });
+      if (!list.length) return;
+      var L = ES ? "es-ES" : "en-GB", myTz = "";
+      try { myTz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+      var offAt = function (tz, ms) {
+        var o = {}; new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+          .formatToParts(new Date(ms)).forEach(function (x) { o[x.type] = x.value; });
+        return Date.UTC(+o.year, +o.month - 1, +o.day, +o.hour % 24, +o.minute) - Math.floor(ms / 6e4) * 6e4;
+      };
+      // Próxima vez que toca ese día y hora en España, en milisegundos UTC
+      var nextUtc = function (slot, fromDay) {
+        var base = new Date(fromDay + "T00:00:00Z"), add = ((slot.d % 7) - base.getUTCDay() + 7) % 7;
+        var hm = slot.t.split(":"), local = Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate() + add, +hm[0], +hm[1]);
+        var utc = local - offAt("Europe/Madrid", local); return local - offAt("Europe/Madrid", utc);
+      };
+      var today = new Date().toISOString().slice(0, 10);
+      var fmt = function (ms, tz, o) { o.timeZone = tz; return new Date(ms).toLocaleString(L, o); };
+      var join = function (a) { return a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + (ES ? " y " : " and ") + a[a.length - 1]; };
+      // «martes y jueves, 18:00–19:00»; si cada día va a una hora distinta, «martes 18:00–19:00 · jueves 19:00–20:00»
+      var describe = function (g, tz) {
+        var from = g.start_date && g.start_date > today ? g.start_date : today;
+        var items = g.slots.map(function (sl) {
+          var a = nextUtc(sl, from), b = a + sl.m * 6e4;
+          return { day: fmt(a, tz, { weekday: "long" }), time: fmt(a, tz, { hour: "2-digit", minute: "2-digit" }) + "–" + fmt(b, tz, { hour: "2-digit", minute: "2-digit" }) };
+        });
+        var same = items.every(function (x) { return x.time === items[0].time; });
+        return same ? join(items.map(function (x) { return x.day; })) + ", " + items[0].time : items.map(function (x) { return x.day + " " + x.time; }).join(" · ");
+      };
+      var city = myTz.split("/").pop().replace(/_/g, " ");
+      var html = list.map(function (g) {
+        var spain = describe(g, "Europe/Madrid"), mine = myTz ? describe(g, myTz) : spain;
+        var started = !g.start_date || g.start_date <= today;
+        var startTxt = started ? (ES ? "Ya ha empezado: puedes unirte" : "Already running: you can join")
+          : (ES ? "Empieza el " : "Starts on ") + new Date(g.start_date + "T12:00:00Z").toLocaleDateString(L, { day: "numeric", month: "long", timeZone: "UTC" });
+        var seats = g.seats <= 0 ? (ES ? "Completo" : "Full") : g.seats === 1 ? (ES ? "Queda 1 plaza" : "1 place left") : (ES ? "Quedan " + g.seats + " plazas" : g.seats + " places left");
+        var dots = ""; for (var i = 0; i < g.max; i++) dots += '<span class="' + (i < g.max - g.seats ? "on" : "") + '"></span>';
+        var note = (ES ? "Me interesa el grupo de los " : "I'm interested in the group on ") + spain + (ES ? " (hora de España)" : " (Spain time)") + (started ? "." : ", " + startTxt.toLowerCase() + ".");
+        var url = new URL(gSec.dataset.book, location.href);
+        url.searchParams.set("grupo", note);
+        if (g.seats <= 0) url.searchParams.set("intent", "waitlist");
+        return '<article class="grp' + (g.seats <= 0 ? " is-full" : "") + '">' +
+          '<p class="grp-when"><strong>' + esc(cap(spain)) + "</strong> <span>" + (ES ? "hora de España" : "Spain time") + "</span></p>" +
+          (mine !== spain ? '<p class="grp-local">' + (ES ? "En tu hora" : "Your time") + (city ? " (" + esc(city) + ")" : "") + ": <strong>" + esc(mine) + "</strong></p>" : "") +
+          '<p class="grp-start">' + esc(startTxt) + "</p>" +
+          '<div class="grp-seats"><span class="grp-dots" aria-hidden="true">' + dots + "</span> " + esc(seats) + "</div>" +
+          '<a class="btn ' + (g.seats <= 0 ? "" : "btn-ink") + '" href="' + esc(url.pathname + url.search) + '">' + (g.seats <= 0 ? (ES ? "Apuntarme a la lista de espera" : "Join the waiting list") : (ES ? "Reservar en este grupo" : "Book this group")) + "</a></article>";
+      }).join("");
+      $(".grp-list", gSec).innerHTML = html;
+      gSec.hidden = false;
+    }).catch(function () {});
+  }
+  function cap(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+
   /* ---------- Masterclass ---------- */
   var mSel = $("#m-session"), mcForm = $("#mcForm");
   document.addEventListener("click", function (e) {
@@ -139,6 +196,7 @@
     if (qp && (qp === "private" || isActive(qp))) $("#f-program").value = qp;
     if (q.get("addon") && formLang() === "es") $("#f-addon").value = q.get("addon");
     if (q.get("who")) { var rw = form.querySelector('input[name="who"][value="' + q.get("who") + '"]'); if (rw) rw.checked = true; }
+    if (q.get("grupo") && !form.message.value) form.message.value = q.get("grupo").slice(0, 300);
     if (q.get("waitlist")) form.message.value = ES ? "Avísame cuando abra el curso " + q.get("waitlist") + "." : "Let me know when the " + q.get("waitlist") + " course opens.";
     toggleMinor(); updateForm();
 

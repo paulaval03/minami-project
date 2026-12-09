@@ -544,6 +544,7 @@
             <div><label>En inglés</label><input name="schedule_en" value="${esc(g?.schedule_en || "")}" placeholder="Empty = generated"></div>
           </div></details>
         <label class="check full"><input type="checkbox" name="active" ${!g || g.active ? "checked" : ""}> Grupo abierto</label>
+        <label class="check full"><input type="checkbox" name="listed" ${!g || g.listed !== 0 ? "checked" : ""}> Mostrar en la web (horario y plazas libres en la página del curso)</label>
         <p class="p-msg full" role="alert"></p>
         <div class="full btn-row p-row"><button class="btn btn-ink p-small" type="submit">${g ? "Guardar cambios" : "Crear grupo"}</button>
         ${g ? `<button class="btn p-small" type="button" data-cancel-group>Cancelar</button>` : ""}</div>
@@ -846,7 +847,7 @@
         await refresh(); show("ajustes"); return;
       }
       if (f.id === "groupForm") {
-        const payload = { name: el.name.value, program: el.program.value, schedule_es: el.schedule_es.value, schedule_en: el.schedule_en.value, meet_url: el.meet_url.value, start_date: el.start_date.value, end_date: el.end_date.value, slots: readSlots(f), active: el.active.checked };
+        const payload = { name: el.name.value, program: el.program.value, schedule_es: el.schedule_es.value, schedule_en: el.schedule_en.value, meet_url: el.meet_url.value, start_date: el.start_date.value, end_date: el.end_date.value, slots: readSlots(f), active: el.active.checked, listed: el.listed.checked };
         await api(f.dataset.id ? `/api/admin/groups/${f.dataset.id}` : "/api/admin/groups", { method: f.dataset.id ? "PUT" : "POST", json: payload });
         editGroup = null; await refresh(); return show("grupos");
       }

@@ -38,6 +38,10 @@ export const CONFIG = {
      (Stripe → Configuración → Portal de cliente → «Enlace de inicio de sesión»).
      Vacío = el área de alumnos no muestra el botón de suscripción y facturas. */
   stripePortal: "https://billing.stripe.com/p/login/dRmfZj78g2CFfZT63sd7q00",
+  // Estadísticas de visitas de Cloudflare (sin cookies). Pega aquí el token del sitio:
+  // Cloudflare → Analytics & Logs → Web Analytics → tu sitio → Manage site → JS snippet → el valor de "token".
+  // Vacío = desactivado. Solo se carga en la web pública, no en el área de alumnos ni en el panel.
+  cfAnalytics: "",
 
   /* IDs de precio de Stripe (Catálogo de productos → producto → precio).
      Sirven para que, si se cambia una suscripción en Stripe, el panel se actualice solo.

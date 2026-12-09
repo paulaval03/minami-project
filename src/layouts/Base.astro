@@ -1,4 +1,17 @@
 ---
+// Fuentes servidas desde la propia web (más rápido y sin enviar la IP de los visitantes a Google)
+import "@fontsource/albert-sans/latin-400.css";
+import "@fontsource/albert-sans/latin-ext-400.css";
+import "@fontsource/albert-sans/latin-500.css";
+import "@fontsource/albert-sans/latin-ext-500.css";
+import "@fontsource/albert-sans/latin-600.css";
+import "@fontsource/albert-sans/latin-ext-600.css";
+import "@fontsource/shippori-mincho/latin-500.css";
+import "@fontsource/shippori-mincho/latin-ext-500.css";
+import "@fontsource/shippori-mincho/latin-600.css";
+import "@fontsource/shippori-mincho/latin-ext-600.css";
+import "@fontsource/shippori-mincho/latin-700.css";
+import "@fontsource/shippori-mincho/latin-ext-700.css";
 import "../styles/global.css";
 import { PAGES, CTAS, CONFIG, PROGRAMS, FAQ, SITE_URL, pageUrl } from "../data/site.js";
 import { contactUrl, priceText, perMonth, addonLabel, soonLabel } from "../lib/render.js";
@@ -68,10 +81,7 @@ const clientData = {
 <meta property="og:type" content="website">
 <meta property="og:locale" content={es ? "es_ES" : "en_GB"}>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;600&family=Shippori+Mincho:wght@500;600;700&display=swap" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Yuji+Syuku&text=%E5%8D%97%E3%81%BF%E3%81%AA&display=swap" rel="stylesheet">
+<link rel="preload" href="/fonts/yuji-syuku-a.woff2" as="font" type="font/woff2" crossorigin>
 <script type="application/ld+json" set:html={JSON.stringify(orgLd)} />
 {faqLd && <script type="application/ld+json" set:html={JSON.stringify(faqLd)} />}
 </head>
@@ -86,7 +96,7 @@ const clientData = {
 
 <header class="hdr" id="hdr">
   <div class="wrap hdr-in">
-    <a class="logo" href={pageUrl("inicio", lang)} aria-label="MINAMI PROJECT">
+    <a class="logo" href={pageUrl("inicio", lang)}>
       <span class="logo-k" aria-hidden="true">南</span>
       <span class="logo-w">MINAMI<br>PROJECT</span>
     </a>
@@ -121,7 +131,7 @@ const clientData = {
         <p class="small muted" style="margin-top:1rem;max-width:34ch">{es ? "Academia online de español y japonés. Nacida en el sur de España." : "Online academy for Spanish and Japanese. Born in the south of Spain."}</p>
       </div>
       <div>
-        <h4>{es ? "Aprender" : "Learn"}</h4>
+        <p class="ftr-h">{es ? "Aprender" : "Learn"}</p>
         <ul>
           <li><a href={pageUrl("espanol", lang)}>{es ? "Español" : "Spanish"}</a></li>
           <li><a href={pageUrl("japones", lang)}>{es ? "Japonés" : "Japanese"}</a></li>
@@ -131,7 +141,7 @@ const clientData = {
         </ul>
       </div>
       <div>
-        <h4>MINAMI</h4>
+        <p class="ftr-h">MINAMI</p>
         <ul>
           <li><a href={pageUrl("masterclass", lang)}>Masterclass</a></li>
           <li><a href={pageUrl("metodologia", lang)}>{es ? "Metodología" : "Method"}</a></li>
@@ -142,7 +152,7 @@ const clientData = {
         </ul>
       </div>
       <div>
-        <h4>Legal</h4>
+        <p class="ftr-h">Legal</p>
         <ul>
           <li><a href={pageUrl("aviso-legal", lang)}>{es ? "Aviso legal" : "Legal notice"}</a></li>
           <li><a href={pageUrl("privacidad", lang)}>{es ? "Privacidad" : "Privacy"}</a></li>
@@ -175,5 +185,6 @@ const clientData = {
 
 <script type="application/json" id="site-data" set:html={JSON.stringify(clientData)} />
 <script is:inline src="/js/site.js" defer></script>
+{CONFIG.cfAnalytics && <script is:inline type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon={JSON.stringify({ token: CONFIG.cfAnalytics })}></script>}
 </body>
 </html>

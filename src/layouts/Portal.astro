@@ -1,4 +1,17 @@
 ---
+// Fuentes servidas desde la propia web (más rápido y sin enviar la IP de los visitantes a Google)
+import "@fontsource/albert-sans/latin-400.css";
+import "@fontsource/albert-sans/latin-ext-400.css";
+import "@fontsource/albert-sans/latin-500.css";
+import "@fontsource/albert-sans/latin-ext-500.css";
+import "@fontsource/albert-sans/latin-600.css";
+import "@fontsource/albert-sans/latin-ext-600.css";
+import "@fontsource/shippori-mincho/latin-500.css";
+import "@fontsource/shippori-mincho/latin-ext-500.css";
+import "@fontsource/shippori-mincho/latin-600.css";
+import "@fontsource/shippori-mincho/latin-ext-600.css";
+import "@fontsource/shippori-mincho/latin-700.css";
+import "@fontsource/shippori-mincho/latin-ext-700.css";
 import "../styles/global.css";
 import { CONFIG, PROGRAMS, INCLUDES } from "../data/site.js";
 
@@ -29,15 +42,12 @@ const data = {
 <title>{title}</title>
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;600&family=Shippori+Mincho:wght@500;600;700&display=swap" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Yuji+Syuku&text=%E5%8D%97%E3%81%BF%E3%81%AA&display=swap" rel="stylesheet">
+<link rel="preload" href="/fonts/yuji-syuku-a.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body class="portal">
 <header class="hdr">
   <div class="wrap hdr-in">
-    <a class="logo" href="/" aria-label="MINAMI PROJECT">
+    <a class="logo" href="/">
       <span class="logo-k" aria-hidden="true">南</span>
       <span class="logo-w">MINAMI<br>PROJECT</span>
     </a>

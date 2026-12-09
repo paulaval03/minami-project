@@ -58,11 +58,11 @@ const SCHEMA = [
 const COLUMNS = {
   users: { learner: "TEXT", consent_at: "INTEGER", stripe_customer: "TEXT", cal_token: "TEXT", availability: "TEXT", tz: "TEXT" },
   enrollments: { current_unit: "INTEGER", stripe_sub: "TEXT", private_slots: "TEXT", private_start: "TEXT" },
-  groups_: { slots: "TEXT", end_date: "TEXT" },
+  groups_: { slots: "TEXT", end_date: "TEXT", listed: "INTEGER NOT NULL DEFAULT 1" },
   messages: { file_key: "TEXT", file_name: "TEXT", file_mime: "TEXT", file_size: "INTEGER" }
 };
 // Súbelo cada vez que cambie SCHEMA o COLUMNS: así la comprobación completa solo se hace una vez por versión
-const SCHEMA_V = "2026-12-08d";
+const SCHEMA_V = "2026-12-09";
 let schemaReady = false, schemaRun = null;
 // Las peticiones que llegan a la vez esperan a la misma comprobación en vez de lanzar cada una la suya
 function ensureSchema(db) {
@@ -436,6 +436,7 @@ MAIL.session = (lang, name, status, orig, moved, tz) => {
 
 /* ---------- Reservas que no llegaron a pagarse ---------- */
 const LEAD_WAIT = 60 * 60e3;
+const GROUP_MAX = 6; // plazas por grupo (también en public/js/admin.js → MAX_GROUP)
 async function processLeads(env, origin) {
   const { results } = await env.DB.prepare(`SELECT * FROM leads WHERE notified_at IS NULL AND converted_at IS NULL AND created_at < ? ORDER BY id LIMIT 20`).bind(now() - LEAD_WAIT).all();
   for (const l of results) {
@@ -914,6 +915,17 @@ async function api(req, env, url, ctx) {
 
   // Reserva desde la web justo antes de ir al pago. No se avisa a Paula al momento:
   // si el pago se completa le llega «Nueva matrícula»; si no, a la hora le llega «Reserva sin terminar».
+  // Grupos abiertos para la web pública: horario y plazas libres. Sin nombres de grupo ni enlaces de clase.
+  if (path === "/api/public/groups" && m === "GET") {
+    const { results } = await env.DB.prepare(
+      `SELECT g.id, g.program, g.start_date, g.end_date, g.slots,
+              (SELECT COUNT(*) FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.group_id = g.id AND u.active = 1) AS taken
+       FROM groups_ g WHERE g.active = 1 AND g.listed = 1 AND (g.end_date IS NULL OR g.end_date >= ?) ORDER BY g.start_date IS NULL, g.start_date, g.id`).bind(todayMadrid()).all();
+    const groups = results.map((g) => ({ id: g.id, program: g.program, start_date: g.start_date, slots: parseSlots(g.slots), seats: Math.max(0, GROUP_MAX - g.taken), max: GROUP_MAX }))
+      .filter((g) => g.slots.length);
+    return new Response(JSON.stringify({ groups }), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=120" } });
+  }
+
   if (path === "/api/lead" && m === "POST") {
     const b = await body(req);
     const email = str(b.email, 200).toLowerCase(), name = str(b.name, 120);
@@ -1530,10 +1542,10 @@ async function api(req, env, url, ctx) {
       if (!name || !PROGRAM_IDS.includes(b.program) || b.program === "private") return err(400, "invalid");
       if (meet && !validUrl(meet)) return err(400, "invalid_url");
       const day = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || "") ? v : null;
-      const vals = [name, b.program, str(b.schedule_es, 500), str(b.schedule_en, 500), meet, day(b.start_date), b.active === false ? 0 : 1, JSON.stringify(parseSlots(b.slots)), day(b.end_date)];
+      const vals = [name, b.program, str(b.schedule_es, 500), str(b.schedule_en, 500), meet, day(b.start_date), b.active === false ? 0 : 1, JSON.stringify(parseSlots(b.slots)), day(b.end_date), b.listed === false ? 0 : 1];
       let gid = id;
-      if (m === "POST") gid = (await env.DB.prepare(`INSERT INTO groups_ (name, program, schedule_es, schedule_en, meet_url, start_date, active, slots, end_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(...vals).first()).id;
-      else await env.DB.prepare(`UPDATE groups_ SET name = ?, program = ?, schedule_es = ?, schedule_en = ?, meet_url = ?, start_date = ?, active = ?, slots = ?, end_date = ? WHERE id = ?`).bind(...vals, id).run();
+      if (m === "POST") gid = (await env.DB.prepare(`INSERT INTO groups_ (name, program, schedule_es, schedule_en, meet_url, start_date, active, slots, end_date, listed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(...vals).first()).id;
+      else await env.DB.prepare(`UPDATE groups_ SET name = ?, program = ?, schedule_es = ?, schedule_en = ?, meet_url = ?, start_date = ?, active = ?, slots = ?, end_date = ?, listed = ? WHERE id = ?`).bind(...vals, id).run();
       gsync(ctx, env, url, [{ src: "g", ref: gid }]);
       return json({ ok: true });
     }

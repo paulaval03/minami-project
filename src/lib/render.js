@@ -260,6 +260,12 @@ export function courseHtml(id, lang) {
     </div>
   </div></section>
 
+  ${p.soon ? "" : `<section class="sec" id="grupos" data-groups="${esc(p.id)}" data-book="${esc(book)}" hidden><div class="wrap">
+    <h2>${es ? "Grupos abiertos" : "Open groups"}</h2>
+    <p class="lead">${es ? "Elige el horario que mejor te venga. Si ninguno te encaja, reserva igualmente y te propongo otro." : "Pick the time that suits you best. If none fits, book anyway and I'll suggest another one."}</p>
+    <div class="grp-list"></div>
+  </div></section>`}
+
   <section class="sec tint"><div class="wrap">
     <h2>${es ? "Cómo funciona" : "How it works"}</h2>
     <dl class="course-how">${how.map(([h, d]) => `<div><dt>${esc(h)}</dt><dd>${esc(d)}</dd></div>`).join("")}</dl>
