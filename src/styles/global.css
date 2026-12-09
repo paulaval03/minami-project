@@ -164,7 +164,10 @@ p{margin:0 0 1em;max-width:62ch}
 .founder{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,6fr);gap:clamp(2rem,6vw,5rem);align-items:center}
 .photo{aspect-ratio:4/5;background:var(--paper-2);border:1px solid var(--line);display:grid;place-items:center;text-align:center;padding:1.5rem}
 .sec.tint .photo{background:var(--surface)}
-@media (max-width:760px){.founder{grid-template-columns:1fr}.photo{aspect-ratio:4/3}}
+@media (max-width:760px){.founder{grid-template-columns:1fr}.photo{aspect-ratio:4/3}
+  /* Con la foto puesta, en el móvil se ve entera en vertical (su formato, 4:5), sin pasar de 3/4 de la pantalla */
+  .photo.has-img{aspect-ratio:4/5;max-height:75svh;width:auto;max-width:100%;justify-self:center}
+  .photo.has-img img{object-position:50% 30%}}
 
 /* Testimonials */
 .quotes{display:grid;grid-template-columns:repeat(3,1fr);gap:2rem;margin-top:2rem}
@@ -784,7 +787,7 @@ body.mp-loading::before{content:"";position:fixed;top:0;left:0;z-index:9999;heig
 .chat-b.is-img .chat-cap{padding:.45rem .8rem;border-radius:18px;margin-top:3px;background:var(--surface);border:1px solid var(--line);color:var(--ink)}
 .chat-msg.is-mine .chat-b.is-img .chat-cap{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 .chat-form{align-items:flex-end;gap:.35rem;padding:.5rem .6rem}
-.chat-form textarea{min-height:44px;height:44px;max-height:140px;border-radius:22px;padding:.62rem 1rem;line-height:1.35;overflow-y:auto}
+.chat-form textarea{box-sizing:border-box;min-height:44px;height:44px;max-height:140px;border-radius:22px;padding:.62rem 1rem;line-height:1.35;overflow-y:hidden;scrollbar-width:thin}
 .chat-send{display:grid;place-items:center;flex:none;width:44px;height:44px;border:0;border-radius:50%;background:var(--ink);color:var(--paper);cursor:pointer}
 .chat-send:hover{background:var(--accent)}
 .chat-send.is-busy::after{display:none}

@@ -128,7 +128,9 @@
   document.addEventListener("input", (e) => {
     const ta = e.target;
     if (!ta.matches || !ta.matches("#chatInput, #convInput")) return;
-    ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px";
+    ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight + 2, 140) + "px";
+    // La barra de desplazamiento solo aparece si el texto ya no cabe
+    ta.style.overflowY = ta.scrollHeight > 140 ? "auto" : "hidden";
     const list = ta.closest(".chat-panel, .adm-conv")?.querySelector(".chat-list");
     if (list) list.scrollTop = list.scrollHeight;
   });
