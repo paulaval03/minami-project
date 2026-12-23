@@ -99,6 +99,7 @@ Cada cambio que subas a GitHub se publica solo.
 ### Velocidad
 - `wrangler.jsonc` tiene `"placement": { "mode": "smart" }`: Cloudflare ejecuta el Worker cerca de la base de datos (D1) en vez de cerca del visitante, porque cada petición hace varias consultas. Tarda hasta 15 min en analizarse tras publicar.
 - Las consultas de cada pantalla van agrupadas (`env.DB.batch` / `Promise.all`): 1 viaje para comprobar la sesión y 1 para los datos.
+- No guardes promesas en variables globales del Worker para compartirlas entre peticiones: Cloudflare las corta cuando termina la petición que las creó.
 - `ensureSchema` solo hace la revisión completa de tablas cuando cambia `SCHEMA_V`. **Si añades una tabla o columna, sube `SCHEMA_V`.**
 - El navegador guarda en `sessionStorage` (claves `mpc:*`, se borran al salir) la última pantalla para pintarla al instante y actualizarla por detrás. El chat muestra el mensaje antes de que responda el servidor.
 - Pruebas locales: `DB_DELAY=60` en `.dev.vars` simula una base de datos lejana y añade las cabeceras `x-db-trips` y `x-ms`. No lo pongas en Cloudflare.

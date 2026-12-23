@@ -70,13 +70,10 @@ const COLUMNS = {
 };
 // Súbelo cada vez que cambie SCHEMA o COLUMNS: así la comprobación completa solo se hace una vez por versión
 const SCHEMA_V = "2026-12-23c";
-let schemaReady = false, schemaRun = null;
-// Las peticiones que llegan a la vez esperan a la misma comprobación en vez de lanzar cada una la suya
-function ensureSchema(db) {
-  if (schemaReady) return Promise.resolve();
-  if (!schemaRun) schemaRun = migrate(db).finally(() => { schemaRun = null; });
-  return schemaRun;
-}
+let schemaReady = false;
+/* Cada petición hace su propia comprobación. No se puede compartir la promesa entre peticiones: en Cloudflare, si la que
+   la empezó termina antes, las demás se quedan esperando y fallan. Varias a la vez no molestan: migrate() se puede repetir. */
+const ensureSchema = (db) => schemaReady ? Promise.resolve() : migrate(db);
 async function migrate(db) {
   try {
     const r = await db.prepare(`SELECT value FROM settings WHERE key = 'schema_v'`).first();
