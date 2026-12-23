@@ -143,7 +143,7 @@ async function describeSource(env, src, ref, origin, titleFor) {
   }
   const e = await env.DB.prepare(`SELECT e.*, u.email, u.name AS u_name, u.learner, u.lang, u.active AS u_active FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.id = ?`).bind(ref).first();
   if (!e || !e.private_n || !e.u_active) return null;
-  return { slots: parseSlots(e.private_slots), start: e.private_start || new Date(e.created_at).toISOString().slice(0, 10), end: null, meet: e.private_meet || "",
+  return { slots: parseSlots(e.private_slots), start: e.private_start || new Date(e.created_at).toISOString().slice(0, 10), end: null, until: e.ends_at || null, meet: e.private_meet || "",
     title: titleFor({ kind: "private", who: e.learner || e.u_name, program: e.program, lang: e.lang }), attendees: [e.email], row: e, n: e.private_n };
 }
 
@@ -169,11 +169,12 @@ async function syncSourceLocked(env, src, ref, origin, titleFor) {
   const from = want ? (want.start && want.start > today ? want.start : today) : today;
   const description = () => `${origin.replace(/^https?:\/\//, "")}/portal`;
   const structure = (s) => JSON.stringify({ d: s.d, t: s.t, m: s.m, end: want?.end || null, start: want?.start || null, rule: src === "e" ? "m4" : "w" });
+  const untilOf = (h) => JSON.parse(h.spec || "{}").until || null;
   const wantSlots = new Map((want ? want.slots : []).map((s) => [`${s.d}-${s.t}`, s]));
   // Privadas: serie mensual con las 4 primeras semanas (sin la 5.ª), igual que el portal
   const monthly = src === "e";
   const recurrence = (key, s) => {
-    const until = want.end ? `;UNTIL=${compactUtc(madridToUtc(want.end + "T23:59"))}` : "";
+    const until = want.until ? `;UNTIL=${compactUtc(want.until - 1000)}` : want.end ? `;UNTIL=${compactUtc(madridToUtc(want.end + "T23:59"))}` : "";
     return monthly
       ? [`RRULE:FREQ=MONTHLY;BYDAY=${[1, 2, 3, 4].map((k) => k + BYDAY[s.d]).join(",")}${until}`]
       : [`RRULE:FREQ=WEEKLY;BYDAY=${BYDAY[s.d]}${until}`];
@@ -204,18 +205,29 @@ async function syncSourceLocked(env, src, ref, origin, titleFor) {
     const light = JSON.stringify({ title: want.title, meet, attendees: want.attendees, desc: 2 });
     if (h) {
       const old = JSON.parse(h.spec || "{}");
+      if (untilOf(h) !== (want.until || null)) {
+        // Baja pedida o anulada: se acorta o se alarga la misma serie, sin cancelar y volver a invitar
+        const res = await gfetch(env, `/${h.event_id}?sendUpdates=all`, { method: "PATCH", body: JSON.stringify({ recurrence: recurrence(key, s) }) }); calls++;
+        if (res.gone) { await env.DB.prepare(`DELETE FROM gcal_events WHERE src = ? AND ref_id = ? AND slot = ?`).bind(src, ref, key).run(); continue; }
+        old.until = want.until || null;
+        await env.DB.prepare(`UPDATE gcal_events SET spec = ? WHERE src = ? AND ref_id = ? AND slot = ?`).bind(JSON.stringify(old), src, ref, key).run();
+        // Las clases sueltas canceladas o movidas que vuelven a existir
+        const { results: ch } = await env.DB.prepare(`SELECT * FROM session_changes WHERE src = ? AND ref_id = ? AND orig >= ?`).bind(src, ref, today).all();
+        for (const c of ch) if (isoWeekday(c.orig.slice(0, 10)) === s.d && c.orig.slice(11) === s.t && (!want.until || madridToUtc(c.orig) < want.until)) calls += await applyChange(env, h.event_id, s, c.orig, c.status, c.new_start);
+      }
       if (old.light !== light) {
         const patch = { ...body };
         const res = await gfetch(env, `/${h.event_id}?sendUpdates=all`, { method: "PATCH", body: JSON.stringify(patch) }); calls++;
         // Alguien borró la serie en Google: se olvida y se vuelve a crear en la próxima sincronización
         if (res.gone) { await env.DB.prepare(`DELETE FROM gcal_events WHERE src = ? AND ref_id = ? AND slot = ?`).bind(src, ref, key).run(); continue; }
-        await env.DB.prepare(`UPDATE gcal_events SET spec = ? WHERE src = ? AND ref_id = ? AND slot = ?`).bind(JSON.stringify({ structure: structure(s), light, day: old.day }), src, ref, key).run();
+        await env.DB.prepare(`UPDATE gcal_events SET spec = ? WHERE src = ? AND ref_id = ? AND slot = ?`).bind(JSON.stringify({ structure: structure(s), light, day: old.day, until: want.until || null }), src, ref, key).run();
       }
       continue;
     }
     let day = firstDate(from, s.d);
     while (monthly && Math.ceil(Number(day.slice(8, 10)) / 7) > 4) day = addDays(day, 7);
     if (want.end && day > want.end) continue;
+    if (want.until && madridToUtc(`${day}T${s.t}`) >= want.until) continue;
     const id = randomId();
     const ev = {
       id, ...body,
@@ -234,7 +246,7 @@ async function syncSourceLocked(env, src, ref, origin, titleFor) {
       else await env.DB.prepare(`UPDATE enrollments SET private_meet = ? WHERE id = ? AND (private_meet IS NULL OR private_meet = '')`).bind(meet, ref).run();
     }
     await env.DB.prepare(`INSERT INTO gcal_events (src, ref_id, slot, event_id, spec) VALUES (?, ?, ?, ?, ?)`)
-      .bind(src, ref, key, id, JSON.stringify({ structure: structure(s), day, light: JSON.stringify({ title: want.title, meet, attendees: want.attendees, desc: 2 }) })).run();
+      .bind(src, ref, key, id, JSON.stringify({ structure: structure(s), day, until: want.until || null, light: JSON.stringify({ title: want.title, meet, attendees: want.attendees, desc: 2 }) })).run();
     // Volver a aplicar las clases sueltas canceladas o movidas de esta serie
     const { results: ch } = await env.DB.prepare(`SELECT * FROM session_changes WHERE src = ? AND ref_id = ? AND orig >= ?`).bind(src, ref, day).all();
     for (const c of ch) {

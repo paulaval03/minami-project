@@ -158,7 +158,7 @@
   function enrSummary(uid) {
     const list = S.enrollments.filter((e) => e.user_id === uid);
     if (!list.length) return `<span class="muted">Nada asignado</span>`;
-    return list.map((e) => esc(e.program === "private" ? `${e.private_n} privadas/mes` : `${programLabel(e.program, "es").split(" · ")[0]}${e.group_id ? " · " + groupName(e.group_id) : ""}${e.private_n ? ` + ${e.private_n} privadas` : ""}`)).join("<br>");
+    return list.map((e) => esc(e.program === "private" ? `${e.private_n} privadas/mes` : `${programLabel(e.program, "es").split(" · ")[0]}${e.group_id ? " · " + groupName(e.group_id) : ""}${e.private_n ? ` + ${e.private_n} privadas` : ""}`) + (e.ends_at ? ` <span class="p-st p-st-off">Hasta el ${esc(new Date(e.ends_at - 1).toLocaleDateString("es-ES", { day: "numeric", month: "short", timeZone: "Europe/Madrid" }))}</span>` : "")).join("<br>");
   }
   const stateOf = (s) => !s.active ? `<span class="p-st p-st-off">Desactivado</span>` : s.activated ? `<span class="p-st p-st-done">Activo</span>` : `<span class="p-st p-st-todo">Sin activar</span>`;
 
@@ -246,6 +246,7 @@
           ${[0, 4, 8].map((n) => `<option value="${n}" ${n === (e?.private_n ?? 0) ? "selected" : ""}>${n ? n + " clases" : "Ninguna"}</option>`).join("")}</select></div>
         <div class="p-if-priv full">${slotsEditor(e?.private_slots, 50, "Horario fijo de las privadas")}</div>
         <div class="p-if-priv"><label>Primera clase privada</label><input name="private_start" type="date" value="${esc(e?.private_start || "")}"></div>
+        <div><label>Último día con clases</label><input name="ends_on" type="date" value="${e?.ends_at ? new Date(e.ends_at - 1).toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" }) : ""}"><p class="small muted p-hint">Vacío = sin fecha de fin. Si se da de baja en Stripe, se rellena solo.</p></div>
         <div class="p-if-priv"><label>Texto del horario (opcional)</label><input name="private_schedule" value="${esc(e?.private_schedule || "")}" placeholder="Vacío = se genera solo"></div>
         <div class="p-if-course"><label>Unidad por la que va</label><input name="current_unit" type="number" min="1" max="99" value="${esc(e?.current_unit ?? "")}" placeholder="Vacío = sin indicar"></div>
         ${e?.stripe_sub ? `<p class="full small muted">Creado automáticamente al pagar en Stripe. Si cancela, se quita solo cuando termine la suscripción.</p>` : ""}
@@ -808,7 +809,7 @@
         await refresh(); show("alumnos"); return;
       }
       if (f.classList.contains("p-enr")) {
-        const payload = { user_id: f.dataset.user, program: el.program.value, group_id: el.program.value === "private" ? null : el.group_id.value, private_n: el.private_n.value, private_schedule: el.private_schedule.value, private_meet: el.private_meet.value, private_slots: readSlots(f), private_start: el.private_start.value, current_unit: el.program.value === "private" ? null : el.current_unit.value };
+        const payload = { user_id: f.dataset.user, program: el.program.value, group_id: el.program.value === "private" ? null : el.group_id.value, private_n: el.private_n.value, private_schedule: el.private_schedule.value, private_meet: el.private_meet.value, private_slots: readSlots(f), private_start: el.private_start.value, ends_on: el.ends_on.value, current_unit: el.program.value === "private" ? null : el.current_unit.value };
         if (payload.program === "private" && payload.private_n === "0") { msg(m, "Para clases privadas sueltas elige 4 u 8 clases."); btn.disabled = false; return; }
         if (payload.group_id) {
           const others = S.enrollments.filter((x) => x.group_id === Number(payload.group_id) && x.id !== Number(f.dataset.enr || 0)).length;

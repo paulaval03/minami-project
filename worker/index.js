@@ -61,12 +61,12 @@ const SCHEMA = [
 // Columnas añadidas después de la primera versión (se crean solas en bases ya existentes)
 const COLUMNS = {
   users: { learner: "TEXT", consent_at: "INTEGER", stripe_customer: "TEXT", cal_token: "TEXT", availability: "TEXT", tz: "TEXT" },
-  enrollments: { current_unit: "INTEGER", stripe_sub: "TEXT", private_slots: "TEXT", private_start: "TEXT" },
+  enrollments: { current_unit: "INTEGER", stripe_sub: "TEXT", private_slots: "TEXT", private_start: "TEXT", ends_at: "INTEGER" },
   groups_: { slots: "TEXT", end_date: "TEXT", listed: "INTEGER NOT NULL DEFAULT 1" },
   messages: { file_key: "TEXT", file_name: "TEXT", file_mime: "TEXT", file_size: "INTEGER" }
 };
 // Súbelo cada vez que cambie SCHEMA o COLUMNS: así la comprobación completa solo se hace una vez por versión
-const SCHEMA_V = "2026-12-21";
+const SCHEMA_V = "2026-12-23";
 let schemaReady = false, schemaRun = null;
 // Las peticiones que llegan a la vez esperan a la misma comprobación en vez de lanzar cada una la suya
 function ensureSchema(db) {
@@ -319,6 +319,10 @@ const langName = (p, lang) => p.lang === "ja" ? (lang === "en" ? "Japanese" : "J
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 // Devuelve las sesiones (grupo y privadas) de un alumno, o de todos si userId es null
+/* Matrícula con fecha de fin (baja pedida en Stripe o puesta a mano): solo cuentan las clases que tocaban antes de ese momento.
+   ends_at en milisegundos; NULL = sin fecha de fin. */
+const endDay = (ms) => ms ? madridLocal(ms - 1).slice(0, 10) : null; // último día con clases
+const beforeEnd = (e, x) => !e.ends_at || madridToUtc(x.orig) < e.ends_at;
 async function loadSessions(env, userId, from, to) {
   const groupsQ = userId
     ? env.DB.prepare(`SELECT DISTINCT g.* FROM groups_ g JOIN enrollments e ON e.group_id = g.id WHERE e.user_id = ? AND g.active = 1`).bind(userId)
@@ -329,7 +333,8 @@ async function loadSessions(env, userId, from, to) {
   const bq = userId
     ? env.DB.prepare(`SELECT b.*, u.name AS u_name, u.learner FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.user_id = ? AND b.status = 'booked' AND b.start >= ? AND b.start <= ?`).bind(userId, from, to + "T23:59")
     : env.DB.prepare(`SELECT b.*, u.name AS u_name, u.learner FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.status = 'booked' AND b.start >= ? AND b.start <= ?`).bind(from, to + "T23:59");
-  const [g, pr, ch, bk] = await env.DB.batch([groupsQ, privQ, env.DB.prepare(`SELECT * FROM session_changes`), bq]);
+  const [g, pr, ch, bk, en] = await env.DB.batch([groupsQ, privQ, env.DB.prepare(`SELECT * FROM session_changes`), bq,
+    ...(userId ? [env.DB.prepare(`SELECT group_id, ends_at FROM enrollments WHERE user_id = ? AND group_id IS NOT NULL`).bind(userId)] : [])]);
   const changes = new Map();
   for (const c of ch.results) {
     const k = c.src + c.ref_id;
@@ -339,7 +344,7 @@ async function loadSessions(env, userId, from, to) {
   const out = [];
   for (const grp of g.results) {
     const ss = expand({ src: "g", ref: grp.id, slots: parseSlots(grp.slots), start: grp.start_date || null, end: grp.end_date || null, from, to, changes: changes.get("g" + grp.id) });
-    ss.forEach((x) => out.push({ ...x, kind: "group", group: grp, program: grp.program, meet: grp.meet_url }));
+    ss.filter((x) => !userId || en.results.some((e) => e.group_id === grp.id && beforeEnd(e, x))).forEach((x) => out.push({ ...x, kind: "group", group: grp, program: grp.program, meet: grp.meet_url }));
   }
   for (const e of pr.results) {
     const start = e.private_start || isoDay(e.created_at);
@@ -347,7 +352,7 @@ async function loadSessions(env, userId, from, to) {
     const monthStart = from.slice(0, 8) + "01";
     const all = expand({ src: "e", ref: e.id, slots: parseSlots(e.private_slots), start, end: null, from: monthStart, to, changes: changes.get("e" + e.id) });
     const ss = capPerMonth(all, e.private_n).kept.filter((x) => x.orig.slice(0, 10) >= from || x.local.slice(0, 10) >= from);
-    ss.forEach((x) => out.push({ ...x, kind: "private", enr: e, program: e.program, meet: e.private_meet, who: e.learner || e.u_name }));
+    ss.filter((x) => beforeEnd(e, x)).forEach((x) => out.push({ ...x, kind: "private", enr: e, program: e.program, meet: e.private_meet, who: e.learner || e.u_name }));
   }
   // Tutorías reservadas
   for (const b of bk.results) {
@@ -373,14 +378,14 @@ async function logClasses(env) {
   const [list, [enrR, bkR]] = await Promise.all([
     loadSessions(env, null, isoDay(since - 864e5), todayMadrid()),
     env.DB.batch([
-      env.DB.prepare(`SELECT e.id, e.user_id, e.group_id, e.created_at FROM enrollments e JOIN users u ON u.id = e.user_id WHERE u.active = 1`),
+      env.DB.prepare(`SELECT e.id, e.user_id, e.group_id, e.created_at, e.ends_at FROM enrollments e JOIN users u ON u.id = e.user_id WHERE u.active = 1`),
       env.DB.prepare(`SELECT id, user_id FROM bookings WHERE status = 'booked'`)
     ])
   ]);
   const rows = [];
   for (const x of list) {
     if (x.status === "cancelled" || !ended(x, nowMs) || ended(x, since)) continue;
-    const ids = x.kind === "group" ? enrR.results.filter((e) => e.group_id === x.ref && isoDay(e.created_at) <= x.orig.slice(0, 10)).map((e) => e.user_id)
+    const ids = x.kind === "group" ? enrR.results.filter((e) => e.group_id === x.ref && isoDay(e.created_at) <= x.orig.slice(0, 10) && beforeEnd(e, x)).map((e) => e.user_id)
       : x.kind === "private" ? [x.enr.user_id] : bkR.results.filter((b) => b.id === x.ref).map((b) => b.user_id);
     for (const u of new Set(ids)) rows.push([u, x.src, x.ref, x.orig, x.local, x.minutes, x.kind, x.program || null, sessionTitle(x, "es", true), x.startMs]);
   }
@@ -526,7 +531,7 @@ async function processLeads(env, origin) {
 async function classRecipients(env, src, ref, orig) {
   const q = src === "g"
     ? env.DB.prepare(`SELECT DISTINCT u.id, u.email, u.name, u.lang, u.tz, u.learner FROM enrollments e JOIN users u ON u.id = e.user_id
-        WHERE e.group_id = ? AND u.active = 1 AND u.pw IS NOT NULL AND date(e.created_at / 1000, 'unixepoch') <= ?`).bind(ref, orig.slice(0, 10))
+        WHERE e.group_id = ? AND u.active = 1 AND u.pw IS NOT NULL AND date(e.created_at / 1000, 'unixepoch') <= ? AND (e.ends_at IS NULL OR e.ends_at > ?)`).bind(ref, orig.slice(0, 10), madridToUtc(orig))
     : src === "e"
       ? env.DB.prepare(`SELECT u.id, u.email, u.name, u.lang, u.tz, u.learner FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.id = ? AND u.active = 1 AND u.pw IS NOT NULL`).bind(ref)
       : env.DB.prepare(`SELECT u.id, u.email, u.name, u.lang, u.tz, u.learner FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.id = ? AND u.active = 1 AND u.pw IS NOT NULL`).bind(ref);
@@ -570,14 +575,14 @@ async function sendReminders(env, origin) {
   if (!list.length) return 0;
   const [usersR, enrR, bkR] = await env.DB.batch([
     env.DB.prepare(`SELECT id, email, name, lang, tz, learner FROM users WHERE role = 'student' AND active = 1 AND pw IS NOT NULL`),
-    env.DB.prepare(`SELECT id, user_id, group_id, created_at FROM enrollments`),
+    env.DB.prepare(`SELECT id, user_id, group_id, created_at, ends_at FROM enrollments`),
     env.DB.prepare(`SELECT id, user_id FROM bookings WHERE status = 'booked' AND start >= ?`).bind(today)
   ]);
   const users = new Map(usersR.results.map((u) => [u.id, u]));
   let sent = 0;
   for (const x of list) {
     let ids = [];
-    if (x.kind === "group") ids = enrR.results.filter((e) => e.group_id === x.ref && isoDay(e.created_at) <= x.orig.slice(0, 10)).map((e) => e.user_id);
+    if (x.kind === "group") ids = enrR.results.filter((e) => e.group_id === x.ref && isoDay(e.created_at) <= x.orig.slice(0, 10) && beforeEnd(e, x)).map((e) => e.user_id);
     else if (x.kind === "private") ids = [x.enr.user_id];
     else ids = bkR.results.filter((b) => b.id === x.ref).map((b) => b.user_id);
     const key = `${x.uid}@${x.local}`;
@@ -605,6 +610,11 @@ async function tutorQuota(env, userId) {
 async function tutorUsed(env, userId) {
   const { results } = await env.DB.prepare(`SELECT substr(start, 1, 7) AS mo, COUNT(*) AS n FROM bookings WHERE user_id = ? AND status = 'booked' GROUP BY mo`).bind(userId).all();
   return Object.fromEntries(results.map((r) => [r.mo, r.n]));
+}
+// Hasta cuándo puede reservar tutorías: el fin de su último curso (null = sin límite)
+async function tutorUntil(env, userId) {
+  const { results } = await env.DB.prepare(`SELECT ends_at FROM enrollments WHERE user_id = ? AND program != 'private'`).bind(userId).all();
+  return results.length && results.every((e) => e.ends_at) ? Math.max(...results.map((e) => e.ends_at)) : null;
 }
 const tutorRange = () => { const today = todayMadrid(); return [today, isoDay(Date.parse(today) + TUTOR_DAYS * 864e5)]; };
 function tutorFreeFrom(st, sessions) {
@@ -730,7 +740,7 @@ async function weeklyFree(env, excludeEnr, minutes) {
   return out;
 }
 // Huecos para mover una clase concreta en los próximos 14 días
-async function moveFree(env, userId, origToSkip, minutes) {
+async function moveFree(env, userId, origToSkip, minutes, until = null) {
   const today = todayMadrid(), to = isoDay(Date.parse(today) + 14 * 864e5);
   const busy = (await loadSessions(env, null, today, to)).filter((x) => x.status !== "cancelled" && !(x.src === "e" && x.orig === origToSkip));
   const minMs = Date.now() + 24 * 3600e3, out = [];
@@ -739,7 +749,7 @@ async function moveFree(env, userId, origToSkip, minutes) {
     if (!WORK.days.includes(wd)) continue;
     for (let t = WORK.from; t + minutes <= WORK.to; t += WORK.step) {
       const local = `${day}T${fromMin(t)}`, ms = madridToUtc(local);
-      if (ms < minMs) continue;
+      if (ms < minMs || (until && ms >= until)) continue;
       if (busy.some((x) => ms < x.startMs + x.minutes * 6e4 && x.startMs < ms + minutes * 6e4)) continue;
       out.push({ start: local, startMs: ms });
     }
@@ -911,14 +921,21 @@ async function stripeWebhook(req, env, url, ctx) {
         ], url.origin));
       }
     }
-    const enr = await env.DB.prepare(`SELECT u.name, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.stripe_sub = ?`).bind(o.id).first();
+    const enr = await env.DB.prepare(`SELECT e.id, e.ends_at, u.name, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.stripe_sub = ?`).bind(o.id).first();
     const end = o.cancel_at || o.current_period_end || o.items?.data?.[0]?.current_period_end;
     // Según la versión de la API, la baja llega como cancel_at_period_end o como cancel_at
     const nowCancelling = !!(o.cancel_at_period_end || o.cancel_at);
     const wasCancelling = ("cancel_at_period_end" in was ? was.cancel_at_period_end : o.cancel_at_period_end) || ("cancel_at" in was ? !!was.cancel_at : !!o.cancel_at);
     const changed = "cancel_at_period_end" in was || "cancel_at" in was;
+    // Se guarda hasta cuándo tiene pagado, para que las clases dejen de salir a partir de ese momento (y se quita si anula la baja)
+    const endsAt = nowCancelling && end ? end * 1000 : null;
+    if (enr && (nowCancelling || changed) && endsAt !== enr.ends_at) {
+      await logFirst(env);
+      await env.DB.prepare(`UPDATE enrollments SET ends_at = ? WHERE id = ?`).bind(endsAt, enr.id).run();
+      gsync(ctx, env, url, [{ src: "e", ref: enr.id }]);
+    }
     if (enr && changed && nowCancelling && !wasCancelling) {
-      later(notifyTeacher(env, `Baja solicitada: ${enr.name}`, [`${enr.name} (${enr.email}) ha cancelado su suscripción.`, `Sigue teniendo acceso hasta el ${fmtDay(end)}; ese día su cuenta se desactiva sola.`], url.origin));
+      later(notifyTeacher(env, `Baja solicitada: ${enr.name}`, [`${enr.name} (${enr.email}) ha cancelado su suscripción.`, `Sigue teniendo acceso hasta el ${fmtDay(end)}; ese día su cuenta se desactiva sola. Sus clases posteriores ya no aparecen en los calendarios.`], url.origin));
     }
     if (enr && changed && !nowCancelling && wasCancelling) {
       later(notifyTeacher(env, `Baja anulada: ${enr.name}`, [`${enr.name} (${enr.email}) ha anulado la cancelación. Su suscripción sigue activa.`], url.origin));
@@ -1182,8 +1199,9 @@ async function api(req, env, url, ctx) {
         note: n ? { summary: n.summary || "", vocab: vocabLines(n.vocab), practice: n.practice || "" } : null }; }),
       historyDays: HISTORY_DAYS,
       enrollments: enr.map((e) => ({
-        id: e.id, program: e.program, private_n: e.private_n, private_meet: e.private_meet, current_unit: e.current_unit,
-        private_schedule: e.private_schedule || slotsText(parseSlots(e.private_slots), user.lang),
+        id: e.id, ends_on: endDay(e.ends_at), renewable: !!e.stripe_sub, program: e.program, private_n: e.private_n, private_meet: e.private_meet, current_unit: e.current_unit,
+        // En los dos idiomas: el alumno puede cambiar de idioma sin recargar
+        private_schedule_es: e.private_schedule || slotsText(parseSlots(e.private_slots), "es"), private_schedule_en: e.private_schedule || slotsText(parseSlots(e.private_slots), "en"),
         private_slots: parseSlots(e.private_slots),
         group: e.group_id ? { name: e.g_name, schedule_es: e.schedule_es || slotsText(parseSlots(e.g_slots), "es"), schedule_en: e.schedule_en || slotsText(parseSlots(e.g_slots), "en"), meet_url: e.meet_url, start_date: e.start_date, slots: parseSlots(e.g_slots) } : null
       })),
@@ -1235,7 +1253,7 @@ async function api(req, env, url, ctx) {
     const enr = await env.DB.prepare(`SELECT * FROM enrollments WHERE id = ? AND user_id = ? AND private_n > 0`).bind(enrId, user.id).first();
     if (!enr) return err(404, "not_found");
     if (kind === "weekly") return json({ options: await weeklyFree(env, enr.id, 50), perWeek: enr.private_n / 4, current: parseSlots(enr.private_slots) });
-    if (kind === "move") return json({ options: await moveFree(env, user.id, str(url.searchParams.get("orig"), 16), 50) });
+    if (kind === "move") return json({ options: await moveFree(env, user.id, str(url.searchParams.get("orig"), 16), 50, enr.ends_at) });
     return err(400, "invalid");
   }
   if (path === "/api/proposals" && m === "POST") {
@@ -1260,7 +1278,7 @@ async function api(req, env, url, ctx) {
         const orig = str(b.orig, 16), ns = str(b.new_start, 16);
         const mine = (await loadSessions(env, user.id, todayMadrid(), isoDay(Date.parse(todayMadrid()) + 28 * 864e5))).find((x) => x.src === "e" && x.ref === enr.id && x.orig === orig && x.status !== "cancelled");
         if (!mine) return err(404, "not_found");
-        if (!(await moveFree(env, user.id, orig, 50)).some((x) => x.start === ns)) return err(409, "slot_taken");
+        if (!(await moveFree(env, user.id, orig, 50, enr.ends_at)).some((x) => x.start === ns)) return err(409, "slot_taken");
         data = { orig, new_start: ns };
       } else return err(400, "invalid");
       // Una sola propuesta pendiente de cada tipo (la nueva sustituye a la anterior)
@@ -1281,27 +1299,29 @@ async function api(req, env, url, ctx) {
 
   if (path === "/api/tutorias" && m === "GET") {
     const [today, to] = tutorRange();
-    const [[setR, qR, mineR, usedR], sessions] = await Promise.all([
+    const [[setR, qR, mineR, usedR], sessions, until] = await Promise.all([
       env.DB.batch([
         settingsQ(env),
         env.DB.prepare(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ? AND program != 'private'`).bind(user.id),
         env.DB.prepare(`SELECT id, start, minutes, meet FROM bookings WHERE user_id = ? AND status = 'booked' AND start >= ? ORDER BY start`).bind(user.id, today),
         env.DB.prepare(`SELECT substr(start, 1, 7) AS mo, COUNT(*) AS n FROM bookings WHERE user_id = ? AND status = 'booked' GROUP BY mo`).bind(user.id)
       ]),
-      loadSessions(env, null, today, to)
+      loadSessions(env, null, today, to),
+      tutorUntil(env, user.id)
     ]);
     const st = await getSettings(env, settingsMap(setR));
     const quota = qR.results[0].n * TUTOR_PER_COURSE;
     return json({ enabled: st.tutor_slots.length > 0 && quota > 0, quota, used: Object.fromEntries(usedR.results.map((r) => [r.mo, r.n])), noticeHours: TUTOR_NOTICE_H,
       mine: mineR.results.map((b) => ({ ...b, startMs: madridToUtc(b.start), canCancel: madridToUtc(b.start) - Date.now() >= TUTOR_NOTICE_H * 3600e3 })),
-      free: quota > 0 ? tutorFreeFrom(st, sessions) : [] });
+      free: quota > 0 ? tutorFreeFrom(st, sessions).filter((x) => !until || x.startMs < until) : [] });
   }
   if (path === "/api/tutorias" && m === "POST") {
     const b = await body(req);
     const start = str(b.start, 16);
     const quota = await tutorQuota(env, user.id);
     if (!quota) return err(403, "no_tutorials");
-    const free = await tutorFree(env);
+    const until = await tutorUntil(env, user.id);
+    const free = (await tutorFree(env)).filter((x) => !until || x.startMs < until);
     const slot = free.find((x) => x.start === start);
     if (!slot) return err(409, "slot_taken");
     const used = (await tutorUsed(env, user.id))[start.slice(0, 7)] || 0;
@@ -1609,7 +1629,7 @@ async function api(req, env, url, ctx) {
     if ((m === "POST" && !R[1]) || (m === "PUT" && R[1])) {
       const b = await body(req);
       if (!PROGRAM_IDS.includes(b.program)) return err(400, "invalid");
-      const oldEnr = R[1] ? await env.DB.prepare(`SELECT group_id FROM enrollments WHERE id = ?`).bind(id).first() : null;
+      const oldEnr = R[1] ? await env.DB.prepare(`SELECT group_id, ends_at FROM enrollments WHERE id = ?`).bind(id).first() : null;
       const privateN = [0, 4, 8].includes(Number(b.private_n)) ? Number(b.private_n) : 0;
       if (b.program === "private" && !privateN) return err(400, "invalid");
       const meet = str(b.private_meet, 500);
@@ -1618,15 +1638,21 @@ async function api(req, env, url, ctx) {
       const pstart = /^\d{4}-\d{2}-\d{2}$/.test(b.private_start || "") ? b.private_start : null;
       const vals = [b.program, intOrNull(b.group_id), privateN, str(b.private_schedule, 500), meet, unit && unit > 0 && unit < 100 ? unit : null,
         privateN ? JSON.stringify(parseSlots(b.private_slots)) : "[]", pstart];
+      // Último día con clases. Si no se ha tocado, se conserva la hora exacta que dio Stripe
+      let endsAt = oldEnr?.ends_at || null;
+      if (b.ends_on !== undefined) {
+        const day = /^\d{4}-\d{2}-\d{2}$/.test(b.ends_on || "") ? b.ends_on : null;
+        if (day !== (endDay(endsAt))) endsAt = day ? madridToUtc(isoDay(Date.parse(day) + 864e5) + "T00:00") : null;
+      }
       if (m === "POST") {
         const u = await env.DB.prepare(`SELECT id FROM users WHERE id = ? AND role = 'student'`).bind(intOrNull(b.user_id)).first();
         if (!u) return err(400, "invalid");
-        const r = await env.DB.prepare(`INSERT INTO enrollments (program, group_id, private_n, private_schedule, private_meet, current_unit, private_slots, private_start, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
-          .bind(...vals, u.id, now()).first();
+        const r = await env.DB.prepare(`INSERT INTO enrollments (program, group_id, private_n, private_schedule, private_meet, current_unit, private_slots, private_start, ends_at, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+          .bind(...vals, endsAt, u.id, now()).first();
         gsync(ctx, env, url, [{ src: "e", ref: r.id }, vals[1] ? { src: "g", ref: vals[1] } : null]);
       } else {
-        await env.DB.prepare(`UPDATE enrollments SET program = ?, group_id = ?, private_n = ?, private_schedule = ?, private_meet = ?, current_unit = ?, private_slots = ?, private_start = ? WHERE id = ?`)
-          .bind(...vals, id).run();
+        await env.DB.prepare(`UPDATE enrollments SET program = ?, group_id = ?, private_n = ?, private_schedule = ?, private_meet = ?, current_unit = ?, private_slots = ?, private_start = ?, ends_at = ? WHERE id = ?`)
+          .bind(...vals, endsAt, id).run();
         gsync(ctx, env, url, [{ src: "e", ref: id }, vals[1] ? { src: "g", ref: vals[1] } : null,
           oldEnr?.group_id && oldEnr.group_id !== vals[1] ? { src: "g", ref: oldEnr.group_id } : null]);
       }
@@ -1727,7 +1753,7 @@ async function api(req, env, url, ctx) {
     // Con Google conectado, Google ya avisa a los invitados: no se duplica el email
     if (b.notify && mailEnabled(env) && !(await googleStatus(env)).connected) {
       const q = src === "g"
-        ? env.DB.prepare(`SELECT DISTINCT u.* FROM users u JOIN enrollments e ON e.user_id = u.id WHERE e.group_id = ? AND u.active = 1`).bind(ref)
+        ? env.DB.prepare(`SELECT DISTINCT u.* FROM users u JOIN enrollments e ON e.user_id = u.id WHERE e.group_id = ? AND u.active = 1 AND (e.ends_at IS NULL OR e.ends_at > ?)`).bind(ref, madridToUtc(orig))
         : env.DB.prepare(`SELECT u.* FROM users u JOIN enrollments e ON e.user_id = u.id WHERE e.id = ? AND u.active = 1`).bind(ref);
       const { results } = await q.all();
       const status = b.action === "cancel" ? "cancelled" : b.action === "move" ? "moved" : "restored";

@@ -20,7 +20,7 @@
       pw2: "Repite la contraseña", pwRule: "Mínimo 10 caracteres.", pwMismatch: "Las contraseñas no coinciden.", weak: "La contraseña debe tener al menos 10 caracteres.",
       save: "Guardar", create: "Crear contraseña y entrar", inviteBad: "Este enlace ya se ha usado o ha caducado. Pide uno nuevo a tu profesora.",
       contracted: "Lo que tienes contratado", noEnr: "Todavía no tienes ningún curso asignado. Si acabas de reservar, tu profesora lo activará en breve.",
-      perMonth: "/mes", group: "Grupo", schedule: "Horario", starts: "Empieza el", joinClass: "Entrar a clase", joinPrivate: "Entrar a la clase privada",
+      perMonth: "/mes", endsOnly: (d) => `Tienes clases hasta el ${d}.`, endsOn: (d) => `Has cancelado la renovación: tienes clases hasta el ${d}.`, endsHelp: "Si cambias de idea, puedes reactivarla antes de esa fecha en «Suscripción y facturas».", group: "Grupo", schedule: "Horario", starts: "Empieza el", joinClass: "Entrar a clase", joinPrivate: "Entrar a la clase privada",
       privN: (n) => `${n} clases privadas de 50 min al mes`, privAddon: (n) => `+ ${n} clases privadas de 50 min al mes`, privSchedule: "Horario de tus clases privadas",
       tbd: "Tu profesora te confirmará el horario.", manage: "Suscripción y facturas", manageHelp: "Cambia tu tarjeta, descarga facturas o cancela tu suscripción.",
       tasks: "Tareas", noTasks: "No tienes tareas por ahora.", unit: (n) => `Unidad ${n}`, general: "General", due: "Entrega antes del",
@@ -67,7 +67,7 @@
       pw2: "Repeat password", pwRule: "At least 10 characters.", pwMismatch: "Passwords don't match.", weak: "Your password must be at least 10 characters.",
       save: "Save", create: "Create password and sign in", inviteBad: "This link has already been used or has expired. Ask your teacher for a new one.",
       contracted: "Your plan", noEnr: "You don't have a course assigned yet. If you've just booked, your teacher will activate it shortly.",
-      perMonth: "/month", group: "Group", schedule: "Schedule", starts: "Starts on", joinClass: "Join class", joinPrivate: "Join private class",
+      perMonth: "/month", endsOnly: (d) => `You have classes until ${d}.`, endsOn: (d) => `You have cancelled the renewal: you have classes until ${d}.`, endsHelp: "If you change your mind, you can reactivate it before that date in “Subscription and invoices”.", group: "Group", schedule: "Schedule", starts: "Starts on", joinClass: "Join class", joinPrivate: "Join private class",
       privN: (n) => `${n} private 50-min classes a month`, privAddon: (n) => `+ ${n} private 50-min classes a month`, privSchedule: "Your private class schedule",
       tbd: "Your teacher will confirm the schedule.", manage: "Subscription and invoices", manageHelp: "Change your card, download invoices or cancel your subscription.",
       tasks: "Homework", noTasks: "No homework for now.", unit: (n) => `Unit ${n}`, general: "General", due: "Due by",
@@ -249,12 +249,13 @@
     // Ya en HTML: en su hora (con la de España debajo) si vive en otra zona horaria
     const gTxt = e.group ? (lang === "en" ? e.group.schedule_en || e.group.schedule_es : e.group.schedule_es || e.group.schedule_en) : "";
     const sched = e.group && e.group.slots?.length && !isMadrid() ? localSched(e.group.slots) : (gTxt ? richText(gTxt) : "");
-    const privSched = e.private_slots?.length && !isMadrid() ? localSched(e.private_slots) : (e.private_schedule ? richText(e.private_schedule) : "");
+    const privSched = e.private_slots?.length && !isMadrid() ? localSched(e.private_slots) : richText(e["private_schedule_" + lang] || "");
     return `
       <article class="p-card">
         <p class="p-kick">${esc(e.program === "private" ? "" : (p.lang === "ja" ? (lang === "en" ? "Japanese" : "Japonés") : (lang === "en" ? "Spanish" : "Español")) + " " + p.level)}</p>
         <h3>${esc(e.program === "private" ? t("privN", e.private_n) : p.name)}</h3>
         ${price ? `<p class="p-price">${lang === "en" ? "€" + (price + extra) : (price + extra) + " €"}<span class="muted">${t("perMonth")}</span></p>` : ""}
+        ${e.ends_on ? `<p class="p-ends"><strong>${esc(t(e.renewable ? "endsOn" : "endsOnly", fmtDate(e.ends_on, lang)))}</strong>${e.renewable ? ` <span class="muted small">${esc(t("endsHelp"))}</span>` : ""}</p>` : ""}
         ${e.program !== "private" && e.private_n ? `<p>${esc(t("privAddon", e.private_n))}</p>` : ""}
         ${inc.length ? `<ul class="p-inc">${inc.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : ""}
         ${e.program !== "private" ? `

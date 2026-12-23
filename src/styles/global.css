@@ -818,3 +818,5 @@ body.mp-loading::before{content:"";position:fixed;top:0;left:0;z-index:9999;heig
 .grp-dots span.on{background:var(--ink)}
 .grp .btn{margin-top:auto;align-self:flex-start}
 .grp.is-full{opacity:.85}
+
+.p-ends{background:var(--paper-2);border-radius:10px;padding:.7rem .9rem;margin:.2rem 0 .8rem}
