@@ -9,14 +9,14 @@ const DAYS = {
 };
 
 /* Slots: [{ d: 1-7 (lunes=1), t: "HH:MM", m: minutos }] */
-export function parseSlots(v) {
+export function parseSlots(v, max = 7) {
   let a;
   try { a = typeof v === "string" ? JSON.parse(v || "[]") : v || []; } catch { return []; }
   if (!Array.isArray(a)) return [];
   return a
     .map((s) => ({ d: Number(s.d), t: String(s.t || ""), m: Number(s.m) || 60 }))
     .filter((s) => s.d >= 1 && s.d <= 7 && /^([01]\d|2[0-3]):[0-5]\d$/.test(s.t) && s.m >= 15 && s.m <= 240)
-    .slice(0, 7)
+    .slice(0, max)
     .sort((a, b) => a.d - b.d || a.t.localeCompare(b.t));
 }
 
@@ -59,17 +59,27 @@ export function expand({ src, ref, slots, start, end, from, to, changes }) {
   const out = [];
   const a = start && start > from ? start : from;
   const b = end && end < to ? end : to;
-  if (!slots.length || a > b) return out;
+  if (!slots.length) return out;
+  const push = (orig, s, ch) => {
+    const local = ch && ch.status === "moved" && ch.new_start ? ch.new_start : orig;
+    out.push({ uid: `${src}${ref}-${orig.replace(/[-:]/g, "")}`, src, ref, orig, local, minutes: s.m,
+      status: ch ? ch.status : "scheduled", startMs: madridToUtc(local) });
+  };
   for (let day = a; day <= b; day = addDays(day, 1)) {
     const wd = isoWeekday(day);
     for (const s of slots) {
       if (s.d !== wd) continue;
       const orig = `${day}T${s.t}`;
-      const ch = changes?.get(orig);
-      const local = ch && ch.status === "moved" && ch.new_start ? ch.new_start : orig;
-      out.push({ uid: `${src}${ref}-${orig.replace(/[-:]/g, "")}`, src, ref, orig, local, minutes: s.m,
-        status: ch ? ch.status : "scheduled", startMs: madridToUtc(local) });
+      push(orig, s, changes?.get(orig));
     }
+  }
+  // Clases de otras fechas que se han cambiado a un día de este periodo (p. ej. la del mes que viene, adelantada a mañana)
+  for (const [orig, ch] of changes || []) {
+    const day = orig.slice(0, 10), nd = ch.new_start?.slice(0, 10);
+    if (ch.status !== "moved" || !nd || nd < from || nd > to || (day >= a && day <= b)) continue;
+    if ((start && day < start) || (end && day > end)) continue;
+    const s = slots.find((x) => x.d === isoWeekday(day) && x.t === orig.slice(11));
+    if (s) push(orig, s, ch);
   }
   return out;
 }

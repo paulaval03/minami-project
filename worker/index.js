@@ -46,6 +46,10 @@ const SCHEMA = [
      data TEXT NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'pending', reply TEXT, created_at INTEGER NOT NULL, decided_at INTEGER)`,
   `CREATE TABLE IF NOT EXISTS class_notes (src TEXT NOT NULL, ref INTEGER NOT NULL, orig TEXT NOT NULL, summary TEXT, vocab TEXT, practice TEXT,
      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, mailed_at INTEGER, PRIMARY KEY (src, ref, orig))`,
+  // Clases ya dadas, una fila por alumno. Se apuntan al terminar, para que cambiar un horario no altere el pasado
+  `CREATE TABLE IF NOT EXISTS class_log (user_id INTEGER NOT NULL, src TEXT NOT NULL, ref INTEGER NOT NULL, orig TEXT NOT NULL, local TEXT NOT NULL,
+     minutes INTEGER NOT NULL, kind TEXT NOT NULL, program TEXT, title TEXT, start_ms INTEGER NOT NULL, PRIMARY KEY (user_id, src, ref, orig))`,
+  `CREATE INDEX IF NOT EXISTS ix_log_start ON class_log(start_ms)`,
   `CREATE TABLE IF NOT EXISTS leads (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, name TEXT, lang TEXT, site_lang TEXT, program TEXT, addon TEXT,
      who TEXT, message TEXT, created_at INTEGER NOT NULL, notified_at INTEGER, converted_at INTEGER)`,
   `CREATE INDEX IF NOT EXISTS ix_leads_email ON leads(email, created_at)`,
@@ -62,7 +66,7 @@ const COLUMNS = {
   messages: { file_key: "TEXT", file_name: "TEXT", file_mime: "TEXT", file_size: "INTEGER" }
 };
 // Súbelo cada vez que cambie SCHEMA o COLUMNS: así la comprobación completa solo se hace una vez por versión
-const SCHEMA_V = "2026-12-09";
+const SCHEMA_V = "2026-12-21";
 let schemaReady = false, schemaRun = null;
 // Las peticiones que llegan a la vez esperan a la misma comprobación en vez de lanzar cada una la suya
 function ensureSchema(db) {
@@ -97,10 +101,11 @@ const settingsMap = (res) => Object.fromEntries(res.results.map((r) => [r.key, r
 async function getSettings(env, o) {
   o = o || settingsMap(await settingsQ(env).all());
   return { booking_url: o.booking_url || "", notify_email: o.notify_email || env.NOTIFY_EMAIL || "hola@minami-project.com",
-    alert_email: o.alert_email ?? DEFAULT_ALERT, tutor_slots: parseSlots(o.tutor_slots || "[]") };
+    alert_email: o.alert_email ?? DEFAULT_ALERT, tutor_slots: parseSlots(o.tutor_slots || "[]", MAX_TUTOR_SLOTS) };
 }
 
 /* ---------- Avisos técnicos (a quien mantiene la web) ---------- */
+const MAX_TUTOR_SLOTS = 60, MAX_AVAIL = 40;
 const DEFAULT_ALERT = "admin@minami-project.com", ALERT_GAP = 6 * 3600e3;
 // Como mucho un email cada 6 h por tipo de fallo. Si el que falla es Brevo, el aviso puede no llegar.
 async function alertTech(env, kind, title, lines) {
@@ -316,7 +321,7 @@ const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 // Devuelve las sesiones (grupo y privadas) de un alumno, o de todos si userId es null
 async function loadSessions(env, userId, from, to) {
   const groupsQ = userId
-    ? env.DB.prepare(`SELECT DISTINCT g.* FROM groups_ g JOIN enrollments e ON e.group_id = g.id WHERE e.user_id = ?`).bind(userId)
+    ? env.DB.prepare(`SELECT DISTINCT g.* FROM groups_ g JOIN enrollments e ON e.group_id = g.id WHERE e.user_id = ? AND g.active = 1`).bind(userId)
     : env.DB.prepare(`SELECT * FROM groups_ WHERE active = 1`);
   const privQ = userId
     ? env.DB.prepare(`SELECT e.*, u.name AS u_name, u.learner FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.user_id = ? AND e.private_n > 0`).bind(userId)
@@ -341,7 +346,7 @@ async function loadSessions(env, userId, from, to) {
     // Se cuenta desde el día 1 del mes para respetar el límite mensual del pack
     const monthStart = from.slice(0, 8) + "01";
     const all = expand({ src: "e", ref: e.id, slots: parseSlots(e.private_slots), start, end: null, from: monthStart, to, changes: changes.get("e" + e.id) });
-    const ss = capPerMonth(all, e.private_n).kept.filter((x) => x.orig.slice(0, 10) >= from);
+    const ss = capPerMonth(all, e.private_n).kept.filter((x) => x.orig.slice(0, 10) >= from || x.local.slice(0, 10) >= from);
     ss.forEach((x) => out.push({ ...x, kind: "private", enr: e, program: e.program, meet: e.private_meet, who: e.learner || e.u_name }));
   }
   // Tutorías reservadas
@@ -351,17 +356,80 @@ async function loadSessions(env, userId, from, to) {
   }
   return out.sort((a, b) => a.startMs - b.startMs);
 }
-// Separa las clases de un alumno en próximas e historial (clases ya dadas, sin las canceladas).
-// En los grupos solo cuenta desde que el alumno entró en el grupo.
+/* ---------- Próximas clases e historial ---------- */
 const HISTORY_DAYS = 365;
-function splitSessions(list, enr) {
+const ended = (x, ms) => x.startMs + x.minutes * 6e4 <= ms;
+function upcomingOf(list, enr) {
+  // En los grupos solo cuenta desde que el alumno entró en el grupo
   const joined = new Map(enr.filter((e) => e.group_id).map((e) => [e.group_id, isoDay(e.created_at)]));
+  return list.filter((x) => (x.kind !== "group" || x.orig.slice(0, 10) >= (joined.get(x.ref) || "9999")) && !ended(x, Date.now())).slice(0, 6);
+}
+/* Apunta en class_log las clases que han terminado desde la última vez. Se llama cada 15 minutos y justo antes de
+   cualquier cambio de horario, de grupo o de matrícula. La primera vez recupera el último año. */
+async function logClasses(env) {
   const nowMs = Date.now();
-  const mine = list.filter((x) => x.kind !== "group" || x.orig.slice(0, 10) >= (joined.get(x.ref) || "9999"));
-  return {
-    upcoming: mine.filter((x) => x.startMs > nowMs - 2 * 3600e3).slice(0, 6),
-    history: mine.filter((x) => x.status !== "cancelled" && x.startMs + x.minutes * 6e4 <= nowMs).reverse()
-  };
+  const last = Number((await env.DB.prepare(`SELECT value FROM settings WHERE key = 'class_log_until'`).first())?.value) || 0;
+  const since = last || nowMs - HISTORY_DAYS * 864e5;
+  const [list, [enrR, bkR]] = await Promise.all([
+    loadSessions(env, null, isoDay(since - 864e5), todayMadrid()),
+    env.DB.batch([
+      env.DB.prepare(`SELECT e.id, e.user_id, e.group_id, e.created_at FROM enrollments e JOIN users u ON u.id = e.user_id WHERE u.active = 1`),
+      env.DB.prepare(`SELECT id, user_id FROM bookings WHERE status = 'booked'`)
+    ])
+  ]);
+  const rows = [];
+  for (const x of list) {
+    if (x.status === "cancelled" || !ended(x, nowMs) || ended(x, since)) continue;
+    const ids = x.kind === "group" ? enrR.results.filter((e) => e.group_id === x.ref && isoDay(e.created_at) <= x.orig.slice(0, 10)).map((e) => e.user_id)
+      : x.kind === "private" ? [x.enr.user_id] : bkR.results.filter((b) => b.id === x.ref).map((b) => b.user_id);
+    for (const u of new Set(ids)) rows.push([u, x.src, x.ref, x.orig, x.local, x.minutes, x.kind, x.program || null, sessionTitle(x, "es", true), x.startMs]);
+  }
+  // Primera vez: resúmenes de clases que un cambio de horario anterior había dejado sin su clase
+  if (!last) {
+    const { results } = await env.DB.prepare(`SELECT n.src, n.ref, n.orig, e.user_id, e.program, e.group_id, e.created_at, g.name AS g_name, coalesce(u.learner, u.name) AS who
+      FROM class_notes n JOIN enrollments e ON (n.src = 'e' AND e.id = n.ref) OR (n.src = 'g' AND e.group_id = n.ref) JOIN users u ON u.id = e.user_id LEFT JOIN groups_ g ON g.id = e.group_id`).all();
+    const have = new Set(rows.map((r) => r.slice(0, 4).join("|")));
+    for (const n of results) {
+      const ms = madridToUtc(n.orig);
+      if (have.has([n.user_id, n.src, n.ref, n.orig].join("|")) || ms > nowMs || (n.src === "g" && isoDay(n.created_at) > n.orig.slice(0, 10))) continue;
+      rows.push([n.user_id, n.src, n.ref, n.orig, n.orig, n.src === "g" ? 60 : 50, n.src === "g" ? "group" : "private", n.program, n.src === "g" ? `${n.g_name} (grupo)` : `Privada · ${n.who}`, ms]);
+    }
+  }
+  const stmts = [];
+  for (let i = 0; i < rows.length; i += 300) {
+    stmts.push(env.DB.prepare(`INSERT OR REPLACE INTO class_log (user_id, src, ref, orig, local, minutes, kind, program, title, start_ms)
+      SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'),
+             json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]'), json_extract(value, '$[9]') FROM json_each(?)`).bind(JSON.stringify(rows.slice(i, i + 300))));
+  }
+  stmts.push(env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('class_log_until', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(String(nowMs)));
+  await env.DB.batch(stmts);
+}
+// Si apuntar las clases falla, el cambio que se estaba haciendo sigue adelante
+const logFirst = (env) => logClasses(env).catch((e) => { console.error(e); return alertTech(env, "class_log", "No se han podido apuntar las clases dadas", [String(e.stack || e).slice(0, 600)]); });
+/* Clases dadas, de la más reciente a la más antigua. userId null = todas (sin repetir las de grupo) */
+async function loadHistory(env, userId, sinceMs) {
+  const q = () => env.DB.batch([
+    env.DB.prepare(`SELECT value FROM settings WHERE key = 'class_log_until'`),
+    env.DB.prepare(`SELECT l.*, c.status AS ch, c.new_start FROM class_log l LEFT JOIN session_changes c ON c.src = l.src AND c.ref_id = l.ref AND c.orig = l.orig
+      WHERE l.start_ms >= ? ${userId ? "AND l.user_id = ?" : ""} ${userId ? "" : "GROUP BY l.src, l.ref, l.orig"}`).bind(sinceMs, ...(userId ? [userId] : []))
+  ]);
+  let [u, l] = await q();
+  if (!u.results.length) { await logFirst(env); [u, l] = await q(); }
+  const until = Number(u.results[0]?.value) || 0, nowMs = Date.now();
+  // Lo terminado en los últimos minutos, que aún no se ha apuntado
+  const [fresh, enrR] = await Promise.all([loadSessions(env, userId, isoDay(Math.max(until, sinceMs) - 864e5), todayMadrid()), userId ? enrQ(env, userId).all() : null]);
+  const joined = enrR && new Map(enrR.results.filter((e) => e.group_id).map((e) => [e.group_id, isoDay(e.created_at)]));
+  const out = new Map();
+  for (const r of l.results) {
+    if (r.ch === "cancelled") continue;
+    const local = r.ch === "moved" && r.new_start ? r.new_start : r.local;
+    out.set(`${r.src}|${r.ref}|${r.orig}`, { src: r.src, ref: r.ref, orig: r.orig, local, minutes: r.minutes, kind: r.kind, program: r.program, title: r.title, startMs: madridToUtc(local), status: r.ch || "scheduled" });
+  }
+  for (const x of fresh) {
+    if (x.status === "cancelled" || ended(x, until) || (joined && x.kind === "group" && x.orig.slice(0, 10) < (joined.get(x.ref) || "9999"))) continue;
+    out.set(`${x.src}|${x.ref}|${x.orig}`, { ...x, title: sessionTitle(x, "es", true) });
+  }
+  return [...out.values()].filter((x) => ended(x, nowMs)).sort((a, b) => b.startMs - a.startMs);
 }
 function sessionTitle(x, lang, forTeacher, learner) {
   const en = lang === "en";
@@ -460,7 +528,11 @@ async function classRecipients(env, src, ref, orig) {
     : src === "e"
       ? env.DB.prepare(`SELECT u.id, u.email, u.name, u.lang, u.tz, u.learner FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.id = ? AND u.active = 1 AND u.pw IS NOT NULL`).bind(ref)
       : env.DB.prepare(`SELECT u.id, u.email, u.name, u.lang, u.tz, u.learner FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.id = ? AND u.active = 1 AND u.pw IS NOT NULL`).bind(ref);
-  return (await q.all()).results;
+  // Más quien asistió aunque después haya cambiado de grupo
+  const logged = env.DB.prepare(`SELECT u.id, u.email, u.name, u.lang, u.tz, u.learner FROM class_log l JOIN users u ON u.id = l.user_id
+    WHERE l.src = ? AND l.ref = ? AND l.orig = ? AND u.active = 1 AND u.pw IS NOT NULL`).bind(src, ref, orig);
+  const [a, b] = await env.DB.batch([q, logged]);
+  return [...new Map([...a.results, ...b.results].map((u) => [u.id, u])).values()];
 }
 
 /* ---------- Resumen de la clase (lo escribe la profesora al terminar) ---------- */
@@ -550,6 +622,11 @@ async function tutorFree(env) {
   const [today, to] = tutorRange();
   return tutorFreeFrom(st, await loadSessions(env, null, today, to));
 }
+// Tutorías que aún no se han dado: se cancelan (también en Google) al terminar la suscripción o eliminar al alumno
+async function cancelFuture(env, ctx, url, userId, by) {
+  const { results } = await env.DB.prepare(`SELECT * FROM bookings WHERE user_id = ? AND status = 'booked' AND start >= ?`).bind(userId, madridLocal(Date.now())).all();
+  for (const b of results) await cancelBooking(env, ctx, url, b, by);
+}
 async function cancelBooking(env, ctx, url, b, by) {
   await env.DB.prepare(`UPDATE bookings SET status = 'cancelled', cancelled_by = ? WHERE id = ?`).bind(by, b.id).run();
   if (b.gcal_id) ctx.waitUntil(deleteBookingEvent(env, b.gcal_id).catch((e) => recordError(env, e)));
@@ -601,7 +678,8 @@ async function readChat(env, ctx, userId, after, viewer) {
   const col = viewer === "teacher" ? "teacher_seen" : "student_seen";
   const [, msgR, stR] = await env.DB.batch([
     chatInit(env, userId),
-    env.DB.prepare(`SELECT id, sender, body, body_es, created_at, file_name, file_mime, file_size FROM messages WHERE user_id = ? AND id > ? ORDER BY id LIMIT 300`).bind(userId, after || 0),
+    // Los 300 más recientes (no los 300 primeros), en orden
+    env.DB.prepare(`SELECT * FROM (SELECT id, sender, body, body_es, created_at, file_name, file_mime, file_size FROM messages WHERE user_id = ? AND id > ? ORDER BY id DESC LIMIT 300) ORDER BY id`).bind(userId, after || 0),
     chatStateQ(env, userId)
   ]);
   const results = msgR.results, st = stR.results[0];
@@ -807,6 +885,7 @@ async function stripeWebhook(req, env, url, ctx) {
       const before = comboFromItems(was.items?.data);
       const enr = await env.DB.prepare(`SELECT e.*, u.name, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.stripe_sub = ?`).bind(o.id).first();
       if (enr && now_ && (now_.program !== enr.program || now_.n !== enr.private_n)) {
+        await logFirst(env);
         const grp = enr.group_id ? await env.DB.prepare(`SELECT program FROM groups_ WHERE id = ?`).bind(enr.group_id).first() : null;
         const keepGroup = now_.program !== "private" && grp && grp.program === now_.program;
         await env.DB.prepare(`UPDATE enrollments SET program = ?, private_n = ?, group_id = ?, private_slots = CASE WHEN ? = 0 THEN '[]' ELSE private_slots END WHERE id = ?`)
@@ -844,12 +923,23 @@ async function stripeWebhook(req, env, url, ctx) {
 
   if (ev.type === "customer.subscription.deleted") {
     const enr = await env.DB.prepare(`SELECT e.id, e.user_id, e.group_id, u.name, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.stripe_sub = ?`).bind(o.id).first();
-    if (!enr) return json({ ok: true, skipped: "unknown_sub" });
+    if (!enr) {
+      // Suscripción que no está enlazada a ninguna ficha (p. ej. un curso añadido a mano): se avisa para quitarlo a mano
+      const who = o.customer ? await env.DB.prepare(`SELECT name, email FROM users WHERE stripe_customer = ?`).bind(str(o.customer, 100)).first() : null;
+      later(notifyTeacher(env, `Suscripción terminada por revisar${who ? `: ${who.name}` : ""}`, [
+        who ? `La suscripción de ${who.name} (${who.email}) ha terminado en Stripe, pero su curso se añadió a mano y no se quita solo.` : `Ha terminado en Stripe una suscripción (${o.id}) que no está enlazada a ningún alumno.`,
+        who ? "Quítale el curso en su ficha o desactiva su cuenta." : "Mira en Stripe de quién es y, si tiene cuenta, quítale el curso en su ficha."
+      ], url.origin));
+      return json({ ok: true, skipped: "unknown_sub" });
+    }
+    await logFirst(env);
     const before = await userSources(env, enr.user_id);
     await env.DB.prepare(`DELETE FROM enrollments WHERE stripe_sub = ?`).bind(o.id).run();
     const left = await env.DB.prepare(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ?`).bind(enr.user_id).first();
     if (!left.n) {
+      await cancelFuture(env, ctx, url, enr.user_id, "teacher");
       await env.DB.batch([
+        env.DB.prepare(`DELETE FROM invites WHERE user_id = ?`).bind(enr.user_id),
         env.DB.prepare(`UPDATE users SET active = 0 WHERE id = ?`).bind(enr.user_id),
         env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(enr.user_id)
       ]);
@@ -991,7 +1081,7 @@ async function api(req, env, url, ctx) {
 
   if (path === "/api/invite" && m === "GET") {
     const tok = url.searchParams.get("t") || "";
-    const row = await env.DB.prepare(`SELECT u.name, u.email, u.lang, u.learner, u.pw IS NOT NULL AS has_pw, i.expires_at FROM invites i JOIN users u ON u.id = i.user_id WHERE i.token = ?`)
+    const row = await env.DB.prepare(`SELECT u.name, u.email, u.lang, u.learner, u.pw IS NOT NULL AS has_pw, i.expires_at FROM invites i JOIN users u ON u.id = i.user_id WHERE i.token = ? AND u.active = 1`)
       .bind(await sha256(tok)).first();
     if (!row || row.expires_at < now()) return err(404, "invite_invalid");
     return json({ name: row.name, email: row.email, lang: row.lang, learner: row.learner || "", reset: !!row.has_pw });
@@ -1002,12 +1092,12 @@ async function api(req, env, url, ctx) {
     const password = typeof b.password === "string" ? b.password : "";
     if (password.length < 10 || password.length > 500) return err(400, "weak_password");
     const th = await sha256(str(b.token, 200));
-    const row = await env.DB.prepare(`SELECT i.*, u.learner, u.consent_at FROM invites i JOIN users u ON u.id = i.user_id WHERE i.token = ?`).bind(th).first();
+    const row = await env.DB.prepare(`SELECT i.*, u.learner, u.consent_at FROM invites i JOIN users u ON u.id = i.user_id WHERE i.token = ? AND u.active = 1`).bind(th).first();
     if (!row || row.expires_at < now()) return err(404, "invite_invalid");
     // Cuenta de un menor: el padre, la madre o el tutor legal debe dar su consentimiento
     if (row.learner && !row.consent_at && b.consent !== true) return err(400, "consent_required");
     await env.DB.batch([
-      env.DB.prepare(`UPDATE users SET pw = ?, active = 1, consent_at = coalesce(consent_at, ?) WHERE id = ?`).bind(await hashPassword(password), row.learner ? now() : null, row.user_id),
+      env.DB.prepare(`UPDATE users SET pw = ?, consent_at = coalesce(consent_at, ?) WHERE id = ?`).bind(await hashPassword(password), row.learner ? now() : null, row.user_id),
       env.DB.prepare(`DELETE FROM invites WHERE user_id = ?`).bind(row.user_id),
       env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(row.user_id)
     ]);
@@ -1044,6 +1134,8 @@ async function api(req, env, url, ctx) {
       if (!(await verifyPassword(String(b.password || ""), full.pw))) return err(401, "bad_credentials");
       if (String(b.newPassword).length < 10) return err(400, "weak_password");
       await env.DB.prepare(`UPDATE users SET pw = ? WHERE id = ?`).bind(await hashPassword(String(b.newPassword)), user.id).run();
+      // Cierra la sesión en los demás dispositivos
+      await env.DB.prepare(`DELETE FROM sessions WHERE user_id = ? AND token != ?`).bind(user.id, await sha256(readCookie(req, SESSION_COOKIE))).run();
     }
     return json({ ok: true });
   }
@@ -1053,7 +1145,7 @@ async function api(req, env, url, ctx) {
     const s = scopeSql(user.id), sa = scopeSql(user.id, "a");
     const t = todayMadrid();
     // Todo en paralelo: un solo viaje a la base de datos para los datos y otro (a la vez) para las clases
-    const [[enrR, matR, asgR, setR, notesR], sessions] = await Promise.all([
+    const [[enrR, matR, asgR, setR, notesR], sessions, history] = await Promise.all([
       env.DB.batch([
         enrQ(env, user.id),
         env.DB.prepare(`SELECT id, program, unit, title, kind, url, filename, size, created_at FROM materials WHERE ${s.sql} ORDER BY unit IS NULL, unit, id`).bind(...s.args),
@@ -1066,13 +1158,15 @@ async function api(req, env, url, ctx) {
         settingsQ(env),
         env.DB.prepare(`SELECT * FROM class_notes WHERE (src = 'e' AND ref IN (SELECT id FROM enrollments WHERE user_id = ?))
           OR (src = 'g' AND ref IN (SELECT group_id FROM enrollments WHERE user_id = ? AND group_id IS NOT NULL))
-          OR (src = 'b' AND ref IN (SELECT id FROM bookings WHERE user_id = ?))`).bind(user.id, user.id, user.id)
+          OR (src = 'b' AND ref IN (SELECT id FROM bookings WHERE user_id = ?))
+          OR EXISTS (SELECT 1 FROM class_log l WHERE l.user_id = ? AND l.src = class_notes.src AND l.ref = class_notes.ref AND l.orig = class_notes.orig)`).bind(user.id, user.id, user.id, user.id)
       ]),
-      loadSessions(env, user.id, isoDay(Date.parse(t) - HISTORY_DAYS * 864e5), isoDay(Date.parse(t) + 28 * 864e5))
+      loadSessions(env, user.id, isoDay(Date.parse(t) - 864e5), isoDay(Date.parse(t) + 28 * 864e5)),
+      loadHistory(env, user.id, Date.now() - HISTORY_DAYS * 864e5)
     ]);
     const enr = enrR.results, set = settingsMap(setR);
     const notes = new Map(notesR.results.map((n) => [noteKey(n), n]));
-    const { upcoming, history } = splitSessions(sessions, enr);
+    const upcoming = upcomingOf(sessions, enr);
     const pick = (x) => ({ kind: x.kind, src: x.src, ref: x.ref, program: x.program, local: x.local, orig: x.orig, status: x.status, minutes: x.minutes, startMs: x.startMs, meet: x.meet || "" });
     return json({
       me: publicUser(user),
@@ -1124,7 +1218,7 @@ async function api(req, env, url, ctx) {
     ]);
     const u = uR.results[0];
     return json({ proposals: results.map((p) => ({ id: p.id, kind: p.kind, enrollment_id: p.enrollment_id, data: JSON.parse(p.data), note: p.note, status: p.status, reply: p.reply, created_at: p.created_at })),
-      availability: parseSlots(u?.availability || "[]") });
+      availability: parseSlots(u?.availability || "[]", MAX_AVAIL) });
   }
   if (path === "/api/proposals/options" && m === "GET") {
     const kind = url.searchParams.get("kind"), enrId = Number(url.searchParams.get("enr"));
@@ -1144,7 +1238,7 @@ async function api(req, env, url, ctx) {
     const note = str(b.note, 1000);
     let enr = null, data, kind = b.kind;
     if (kind === "availability") {
-      const slots = parseSlots(b.slots).filter((x) => WORK.days.includes(x.d)).slice(0, 15);
+      const slots = parseSlots(b.slots, MAX_AVAIL).filter((x) => WORK.days.includes(x.d));
       if (!slots.length) return err(400, "invalid");
       await env.DB.prepare(`UPDATE users SET availability = ? WHERE id = ?`).bind(JSON.stringify(slots), user.id).run();
       data = { slots };
@@ -1345,6 +1439,7 @@ async function api(req, env, url, ctx) {
       const enr = await env.DB.prepare(`SELECT * FROM enrollments WHERE id = ?`).bind(p.enrollment_id).first();
       if (!enr) return err(404, "not_found");
       if (p.kind === "weekly") {
+        await logFirst(env);
         const free = await weeklyFree(env, enr.id, 50);
         if (!d.slots.every((w) => free.some((f) => f.d === w.d && f.t === w.t))) return err(409, "slot_taken");
         const start = enr.private_start && enr.private_start > todayMadrid() ? enr.private_start : isoDay(Date.parse(todayMadrid()) + 864e5);
@@ -1366,7 +1461,7 @@ async function api(req, env, url, ctx) {
   }
 
   if (R[0] === "export" && m === "GET") {
-    const cell = (v) => { const t = v === null || v === undefined ? "" : String(v); return /[";\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+    const cell = (v) => { let t = v === null || v === undefined ? "" : String(v); if (/^[=+\-@\t]/.test(t)) t = "'" + t; /* que Excel no lo tome por una fórmula */ return /[";\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
     const csv = (head, rows) => "\uFEFF" + [head, ...rows].map((r) => r.map(cell).join(";")).join("\r\n") + "\r\n";
     const day = (ms) => ms ? new Date(ms).toISOString().slice(0, 10) : "";
     const prog = (id) => id === "private" ? "Clases privadas" : (PROGRAMS.find((p) => p.id === id)?.level || id);
@@ -1409,7 +1504,7 @@ async function api(req, env, url, ctx) {
   if (R[0] === "settings" && m === "PUT") {
     const b = await body(req);
     const booking = str(b.booking_url, 500), notify = str(b.notify_email, 200).toLowerCase();
-    const tslots = JSON.stringify(parseSlots(b.tutor_slots).map((x) => ({ ...x, m: 30 })));
+    const tslots = JSON.stringify(parseSlots(b.tutor_slots, MAX_TUTOR_SLOTS).map((x) => ({ ...x, m: 30 })));
     if (booking && !validUrl(booking)) return err(400, "invalid_url");
     if (notify && !validEmail(notify)) return err(400, "invalid");
     const alertE = str(b.alert_email, 200).toLowerCase();
@@ -1444,17 +1539,16 @@ async function api(req, env, url, ctx) {
     const clash = await env.DB.prepare(`SELECT id FROM users WHERE email = ? AND id != ?`).bind(email, id).first();
     if (clash) return err(409, "email_exists");
     const active = b.active === false ? 0 : 1;
+    if (!active) await logFirst(env);
     const stmts = [env.DB.prepare(`UPDATE users SET email = ?, name = ?, learner = ?, lang = ?, notes = ?, active = ? WHERE id = ? AND role = 'student'`)
       .bind(email, name, str(b.learner, 120) || null, b.lang === "en" ? "en" : "es", str(b.notes, 2000), active, id)];
-    if (!active) stmts.push(env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(id));
+    if (!active) stmts.push(env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(id), env.DB.prepare(`DELETE FROM invites WHERE user_id = ?`).bind(id));
     await env.DB.batch(stmts);
     gsync(ctx, env, url, await userSources(env, id));
     return json({ ok: true });
   }
   if (R[0] === "students" && R[1] && R[2] === "history" && m === "GET") {
-    const t = todayMadrid();
-    const [sessions, enrR] = await Promise.all([loadSessions(env, id, isoDay(Date.parse(t) - HISTORY_DAYS * 864e5), t), enrQ(env, id).all()]);
-    const { history } = splitSessions(sessions, enrR.results);
+    const history = await loadHistory(env, id, Date.now() - HISTORY_DAYS * 864e5);
     return json({ days: HISTORY_DAYS, history: history.map((x) => ({ kind: x.kind, local: x.local, minutes: x.minutes })) });
   }
   if (R[0] === "students" && R[1] && R[2] === "invite" && m === "POST") {
@@ -1466,6 +1560,7 @@ async function api(req, env, url, ctx) {
   }
   if (R[0] === "students" && R[1] && !R[2] && m === "DELETE") {
     const srcBefore = await userSources(env, id);
+    await cancelFuture(env, ctx, url, id, "teacher");
     const { results: subs } = await env.DB.prepare(`SELECT id FROM submissions WHERE user_id = ?`).bind(id).all();
     const { results: mats } = await env.DB.prepare(`SELECT id FROM materials WHERE user_id = ? AND kind = 'file'`).bind(id).all();
     const { results: cfiles } = await env.DB.prepare(`SELECT file_key FROM messages WHERE user_id = ? AND file_key IS NOT NULL`).bind(id).all();
@@ -1476,6 +1571,13 @@ async function api(req, env, url, ctx) {
     ]);
     await env.DB.batch([
       env.DB.prepare(`DELETE FROM submissions WHERE user_id = ?`).bind(id),
+      env.DB.prepare(`DELETE FROM class_notes WHERE (src = 'e' AND ref IN (SELECT id FROM enrollments WHERE user_id = ?)) OR (src = 'b' AND ref IN (SELECT id FROM bookings WHERE user_id = ?))
+        OR (src != 'g' AND EXISTS (SELECT 1 FROM class_log l WHERE l.user_id = ? AND l.src = class_notes.src AND l.ref = class_notes.ref))`).bind(id, id, id),
+      env.DB.prepare(`DELETE FROM session_changes WHERE src = 'e' AND ref_id IN (SELECT id FROM enrollments WHERE user_id = ?)`).bind(id),
+      env.DB.prepare(`DELETE FROM class_log WHERE user_id = ?`).bind(id),
+      env.DB.prepare(`DELETE FROM bookings WHERE user_id = ?`).bind(id),
+      env.DB.prepare(`DELETE FROM reminders WHERE user_id = ?`).bind(id),
+      env.DB.prepare(`DELETE FROM leads WHERE email = (SELECT email FROM users WHERE id = ?)`).bind(id),
       env.DB.prepare(`DELETE FROM materials WHERE user_id = ?`).bind(id),
       env.DB.prepare(`DELETE FROM assignments WHERE user_id = ?`).bind(id),
       env.DB.prepare(`DELETE FROM enrollments WHERE user_id = ?`).bind(id),
@@ -1491,6 +1593,7 @@ async function api(req, env, url, ctx) {
   }
 
   /* Matrículas (lo que tiene contratado) */
+  if (["enrollments", "groups"].includes(R[0]) && (m === "PUT" || m === "DELETE")) await logFirst(env);
   if (R[0] === "enrollments") {
     if (m === "DELETE" && R[1]) {
       const old = await env.DB.prepare(`SELECT group_id FROM enrollments WHERE id = ?`).bind(id).first();
@@ -1557,15 +1660,17 @@ async function api(req, env, url, ctx) {
     const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("from") || "") ? url.searchParams.get("from") : t;
     const to = isoDay(Date.parse(from) + 42 * 864e5);
     const rFrom = isoDay(Date.parse(t) - 7 * 864e5);
-    const [list, tok, recentAll, notesR] = await Promise.all([loadSessions(env, null, from, to), calToken(env, user.id), loadSessions(env, null, rFrom, t),
+    const [list, tok, recentAll, live, notesR] = await Promise.all([loadSessions(env, null, from, to), calToken(env, user.id), loadHistory(env, null, Date.now() - 7 * 864e5), loadSessions(env, null, isoDay(Date.parse(t) - 864e5), t),
       env.DB.prepare(`SELECT * FROM class_notes WHERE orig >= ? AND orig <= ?`).bind(from < rFrom ? from : rFrom, to + "T23:59").all()]);
     const notes = new Map(notesR.results.map((n) => [noteKey(n), n]));
     const pick = (x) => {
       const n = notes.get(noteKey(x));
       return { src: x.src, ref: x.ref, orig: x.orig, local: x.local, status: x.status, minutes: x.minutes, kind: x.kind, program: x.program, startMs: x.startMs,
-        title: sessionTitle(x, "es", true), meet: x.meet || "", note: n ? { summary: n.summary || "", vocab: n.vocab || "", practice: n.practice || "", mailed_at: n.mailed_at } : null };
+        title: x.title || sessionTitle(x, "es", true), meet: x.meet || "", note: n ? { summary: n.summary || "", vocab: n.vocab || "", practice: n.practice || "", mailed_at: n.mailed_at } : null };
     };
-    const recent = recentAll.filter((x) => x.status !== "cancelled" && x.startMs <= Date.now()).reverse().map(pick);
+    // También la clase que está en marcha, para poder ir escribiendo el resumen
+    const inClass = live.filter((x) => x.status !== "cancelled" && x.startMs <= Date.now() && !ended(x, Date.now()));
+    const recent = [...inClass.reverse(), ...recentAll].map(pick);
     return json({ from, to, calendar: calUrl(url.origin, tok), recent, sessions: list.map(pick) });
   }
   if (R[0] === "notes" && m === "POST") {
@@ -1746,6 +1851,7 @@ export default {
     try {
       if ((await googleStatus(env)).connected) await pollGoogleChanges(env);
     } catch (e) { console.error(e); await recordError(env, e); }
+    await logFirst(env);
     try { await processLeads(env, env.SITE_URL || "https://minami-project.com"); }
     catch (e) { console.error(e); await alertTech(env, "leads", "Fallo al revisar las reservas sin pagar", [String(e.stack || e.message || e).slice(0, 800)]); }
     // Después de traer los cambios de Google, para no recordar una clase que se acaba de cancelar allí

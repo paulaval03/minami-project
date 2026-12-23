@@ -206,7 +206,9 @@ async function syncSourceLocked(env, src, ref, origin, titleFor) {
       const old = JSON.parse(h.spec || "{}");
       if (old.light !== light) {
         const patch = { ...body };
-        await gfetch(env, `/${h.event_id}?sendUpdates=all`, { method: "PATCH", body: JSON.stringify(patch) }); calls++;
+        const res = await gfetch(env, `/${h.event_id}?sendUpdates=all`, { method: "PATCH", body: JSON.stringify(patch) }); calls++;
+        // Alguien borró la serie en Google: se olvida y se vuelve a crear en la próxima sincronización
+        if (res.gone) { await env.DB.prepare(`DELETE FROM gcal_events WHERE src = ? AND ref_id = ? AND slot = ?`).bind(src, ref, key).run(); continue; }
         await env.DB.prepare(`UPDATE gcal_events SET spec = ? WHERE src = ? AND ref_id = ? AND slot = ?`).bind(JSON.stringify({ structure: structure(s), light, day: old.day }), src, ref, key).run();
       }
       continue;
@@ -310,6 +312,8 @@ export async function pollGoogleChanges(env) {
   const startedAt = Date.now();
   const { results: series } = await env.DB.prepare(`SELECT src, ref_id, slot, event_id FROM gcal_events`).all();
   const bySeries = new Map(series.map((r) => [r.event_id, r]));
+  // Todas las tutorías de una vez: preguntar por cada evento del calendario agotaría el límite de consultas
+  const byBooking = new Map((await env.DB.prepare(`SELECT * FROM bookings WHERE status = 'booked' AND gcal_id IS NOT NULL`).all()).results.map((b) => [b.gcal_id, b]));
   let pageToken = "", pages = 0, changes = 0;
   do {
     const q = new URLSearchParams({ updatedMin: new Date(since - 120e3).toISOString(), showDeleted: "true", singleEvents: "false", maxResults: "250" });
@@ -335,7 +339,7 @@ export async function pollGoogleChanges(env) {
         continue;
       }
       // Una tutoría borrada o movida en Google
-      const bk = await env.DB.prepare(`SELECT * FROM bookings WHERE gcal_id = ? AND status = 'booked'`).bind(it.id).first();
+      const bk = byBooking.get(it.id);
       if (bk) {
         if (it.status === "cancelled") await env.DB.prepare(`UPDATE bookings SET status = 'cancelled', cancelled_by = 'teacher' WHERE id = ?`).bind(bk.id).run();
         else { const st = toLocal(it.start); if (st && st !== bk.start) await env.DB.prepare(`UPDATE bookings SET start = ? WHERE id = ?`).bind(st, bk.id).run().catch(() => {}); }

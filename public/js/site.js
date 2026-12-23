@@ -136,7 +136,8 @@
     f.addEventListener("submit", function (e) {
       e.preventDefault();
       var fd = new FormData(f); fd.append("lang", D.lang); fd.append("form", "newsletter");
-      send(D.forms.newsletter, fd).then(function () { f.hidden = true; f.nextElementSibling.hidden = false; });
+      send(D.forms.newsletter, fd).then(function () { f.hidden = true; f.nextElementSibling.hidden = false; })
+        .catch(function () { alert(ES ? "No se ha podido enviar. Inténtalo de nuevo en un momento." : "It couldn't be sent. Please try again in a moment."); });
     });
   });
 
