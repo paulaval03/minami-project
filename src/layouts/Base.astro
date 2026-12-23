@@ -16,7 +16,7 @@ import sans400 from "@fontsource/albert-sans/files/albert-sans-latin-400-normal.
 import sans500 from "@fontsource/albert-sans/files/albert-sans-latin-500-normal.woff2?url";
 import serif600 from "@fontsource/shippori-mincho/files/shippori-mincho-latin-600-normal.woff2?url";
 import "../styles/global.css";
-import { PAGES, CTAS, CONFIG, PROGRAMS, FAQ, SITE_URL, pageUrl } from "../data/site.js";
+import { PAGES, CTAS, CONFIG, PROGRAMS, FAQ, SITE_URL, pageUrl, MASTERCLASS, MC_SCHEDULE } from "../data/site.js";
 import { contactUrl, priceText, perMonth, addonLabel, soonLabel } from "../lib/render.js";
 
 const { pageKey, lang } = Astro.props;
@@ -41,8 +41,7 @@ const ctaHref = pageUrl(cta.to, lang) + (cta.q ? "?" + cta.q : "");
 
 const NAV = [
   ["espanol", "Español", "Spanish"], ["japones", "Japonés", "Japanese"], ["privadas", "Clases privadas", "Private classes"],
-  ["masterclass", "Masterclass", "Masterclass"], ["programas", "Precios", "Prices"], ["metodologia", "Metodología", "Method"],
-  ["sobre", "Sobre Minami", "About"], ["faq", "Preguntas", "FAQ"], ["contacto", "Contacto", "Contact"]
+  ["programas", "Precios", "Prices"], ["masterclass", "Masterclass gratis", "Free masterclass"], ["faq", "Preguntas", "FAQ"]
 ];
 
 const orgLd = {
@@ -62,7 +61,8 @@ const clientData = {
   forms: CONFIG.forms,
   paymentLinks: CONFIG.paymentLinks,
   founder: CONFIG.founder,
-  contactUrl: pageUrl("contacto", lang),
+  contactUrl: pageUrl("contacto", lang), freeUrl: pageUrl("masterclass", lang),
+  mc: MASTERCLASS.map((m) => ({ id: m.id, lang: m.lang, scope: m.scope, title: m.title[lang], take: m.take[lang], taught: m.taught[lang] })), mcMinutes: MC_SCHEDULE.minutes,
   programs: PROGRAMS.map((p) => ({ id: p.id, lang: p.lang, level: p.level, name: p.name, price: p.price, soon: !!p.soon, for: p.for[lang], tag: p.tag[lang] })),
   labels: {
     perMonth: es ? "/mes" : "/month",
@@ -179,9 +179,9 @@ const clientData = {
   </div>
 </footer>
 
-{pageKey !== "contacto" && <div class="mcta">
+{!["contacto", "masterclass"].includes(pageKey) && <div class="mcta">
   <a class="btn btn-ink" href={ctaHref}>{cta.t[lang]}</a>
-  {pageKey === "masterclass" ? <button type="button" class="btn" data-finder>{es ? "Tu nivel" : "Your level"}</button> : <a class="btn" href={pageUrl("masterclass", lang)}>{CTAS.free.t[lang]}</a>}
+  <a class="btn" href={pageUrl("masterclass", lang)}>{CTAS.free.t[lang]}</a>
 </div>}
 
 <dialog id="finder" aria-labelledby="finderTitle">

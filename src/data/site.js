@@ -127,17 +127,29 @@ export const PRIVATE = [
   { n: 8, price: "priv8" }
 ];
 
+/* Calendario de masterclass: el mismo día y hora cada semana, las 4 primeras del mes (como las clases privadas).
+   weeks = tema de la 1.ª, 2.ª, 3.ª y 4.ª semana. skip = días sin masterclass ("2027-04-01"). Hora de España. */
+export const MC_SCHEDULE = { day: 3, time: "20:00", minutes: 60, seats: 10, from: "2027-01-13", skip: [],
+  weeks: ["mc-es-basic", "mc-es-inter", "mc-es-basic", "mc-ja-n5"] };
+export function mcSessions(from, to) {
+  const c = MC_SCHEDULE, out = [];
+  for (let t = Date.parse((from > c.from ? from : c.from) + "T00:00:00Z"); t <= Date.parse(to + "T00:00:00Z"); t += 864e5) {
+    const d = new Date(t), date = d.toISOString().slice(0, 10), week = Math.ceil(d.getUTCDate() / 7);
+    if ((d.getUTCDay() || 7) === c.day && week <= 4 && !c.skip.includes(date)) out.push({ date, start: `${date}T${c.time}`, minutes: c.minutes, mc: c.weeks[week - 1] });
+  }
+  return out;
+}
+
 export const MASTERCLASS = [
-  // date: null => la sesión se muestra como lista de espera. Formato "2027-01-14T18:30"
-  { id: "mc-es-basic", lang: "es", scope: "A1–A2", date: null,
+  { id: "mc-es-basic", lang: "es", scope: "A1–A2",
     title: { es: "Pedir en un restaurante sin señalar la carta", en: "Ordering in a restaurant without pointing at the menu" },
     taught: { es: "En español sencillo, con apoyo en inglés", en: "In simple Spanish, with English support" },
     take: { es: "Sales sabiendo pedir, preguntar por un plato, decir lo que no tomas y pedir la cuenta.", en: "You leave able to order, ask about a dish, say what you don't eat and ask for the bill." } },
-  { id: "mc-es-inter", lang: "es", scope: "B1.1", date: null,
+  { id: "mc-es-inter", lang: "es", scope: "B1.1",
     title: { es: "Relacionarte en español y desenvolverte como un local", en: "Connecting in Spanish and getting by like a local" },
     taught: { es: "En español", en: "In Spanish" },
     take: { es: "Las expresiones y reacciones que usan los nativos para que dejes de sonar a manual y suenes a persona.", en: "The expressions and reactions native speakers use, so you stop sounding like a textbook." } },
-  { id: "mc-ja-n5", lang: "ja", scope: "N5", date: null,
+  { id: "mc-ja-n5", lang: "ja", scope: "N5",
     title: { es: "Introducción al kanji y a la caligrafía japonesa", en: "An introduction to kanji and Japanese calligraphy" },
     taught: { es: "En español", en: "In Spanish" },
     take: { es: "Entiendes cómo se construye un kanji, aprendes los primeros y los escribes con el orden de trazos correcto.", en: "You learn how a kanji is built, study your first ones and write them with the correct stroke order." } }
@@ -168,9 +180,9 @@ export const FAQ = [
   { q: { es: "¿Qué pasa si no puedo asistir a una clase?", en: "What if I miss a class?" }, a: { es: "En el curso, la clase de grupo no se recupera de forma individual, pero tendrás el material y las tareas, y podrás repasarla en tu tutoría. Si hay otro grupo de tu nivel con plaza esa semana, puedes ir a su clase. Las clases privadas y tutorías se pueden cancelar o cambiar sin coste avisando con 24 horas de antelación; con menos, se dan por impartidas.", en: "In a course, a missed group class isn't made up one-to-one, but you'll get the materials and homework and can go over it in your tutorial. If another group at your level has a free place that week, you can join their class. Private classes and tutorials can be cancelled or moved free of charge with 24 hours' notice; with less, they count as taken." } },
   { q: { es: "¿Cuánto dura cada curso?", en: "How long does each course last?" }, a: { es: "16 semanas por nivel.", en: "16 weeks per level." } },
   { q: { es: "¿Cómo se realiza el pago?", en: "How do I pay?" }, a: { es: "Con una suscripción mensual con tarjeta. Si sumas clases privadas a tu curso de español, van en la misma suscripción: un solo cargo al mes, con los dos conceptos en la factura.", en: "Through a monthly card subscription. If you add private classes to your Spanish course, they go on the same subscription: one monthly charge, with both items on the invoice." } },
-  { q: { es: "¿Hay clase de prueba?", en: "Is there a trial class?" }, a: { es: "No hago clases de prueba individuales gratuitas. En su lugar puedes venir a la masterclass gratuita de 60 minutos.", en: "I don't offer free one-to-one trial lessons. Instead you can join the free 60-minute masterclass." } },
+  { q: { es: "¿Hay clase de prueba?", en: "Is there a trial class?" }, a: { es: "No hago clases de prueba individuales gratuitas. En su lugar puedes venir a la masterclass gratuita de 60 minutos: hay cuatro al mes, los miércoles a las 20:00 (hora de España).", en: "I don't offer free one-to-one trial lessons. Instead you can join the free 60-minute masterclass: there are four a month, on Wednesdays at 20:00 (Spain time)." } },
   { q: { es: "¿Qué es la masterclass gratuita?", en: "What is the free masterclass?" }, a: { es: "Una clase real de 60 minutos, en directo y en grupo, con plazas limitadas y un tema útil por sí mismo. Al final explico cómo continúa el aprendizaje en el curso de tu nivel.", en: "A real 60-minute class, live and in a group, with limited places and a topic that's useful in itself. At the end I explain how learning continues in the course for your level." } },
-  { q: { es: "¿Y si no puedo asistir a la masterclass?", en: "What if I can't attend the masterclass?" }, a: { es: "La masterclass no se graba. Apúntate igual y te aviso de la siguiente convocatoria.", en: "The masterclass isn't recorded. Sign up anyway and I'll let you know about the next session." } },
+  { q: { es: "¿Y si no puedo asistir a la masterclass?", en: "What if I can't attend the masterclass?" }, a: { es: "La masterclass no se graba. Apúntate a otra fecha: hay cuatro al mes.", en: "The masterclass isn't recorded. Pick another date: there are four a month." } },
   { q: { es: "¿Puedo cambiar de grupo?", en: "Can I change groups?" }, a: { es: "Sí, a otro grupo del mismo nivel, avisando con al menos una semana de antelación y siempre que haya plaza.", en: "Yes, to another group at the same level, with at least one week's notice and subject to availability." } },
   { q: { es: "¿Hay grupos para adolescentes?", en: "Are there groups for teenagers?" }, a: { es: "En japonés, los grupos se separan por edad: 8–12, 13–15, 16–18 y adultos.", en: "In Japanese, groups are split by age: 8–12, 13–15, 16–18 and adults." } },
   { q: { es: "¿Qué es el precio fundador?", en: "What is the founding price?" }, a: { es: "Un descuento en las clases privadas para las 10 primeras personas que las contraten: 40 € al mes las 4 clases (en vez de 50 €) y 80 € las 8 (en vez de 95 €), mientras mantengan la suscripción. Vale también si las añades a un curso; los cursos no tienen descuento. Se aplica solo al pagar.", en: "A discount on private classes for the first 10 people who sign up for them: €40 a month for 4 classes (instead of €50) and €80 for 8 (instead of €95), for as long as they keep their subscription. It also applies if you add them to a course; courses have no discount. It is applied automatically at checkout." } }

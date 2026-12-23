@@ -127,17 +127,6 @@
   }
   function cap(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
 
-  /* ---------- Masterclass ---------- */
-  var mSel = $("#m-session"), mcForm = $("#mcForm");
-  document.addEventListener("click", function (e) {
-    var mc = e.target.closest && e.target.closest("[data-mc]");
-    if (!mc || !mSel) return;
-    mSel.value = mc.dataset.mc;
-    $("#mcOk").classList.remove("show"); mcForm.hidden = false;
-    $("#mcFormTitle").scrollIntoView({ behavior: "smooth", block: "start" });
-    setTimeout(function () { $("#m-name").focus({ preventScroll: true }); }, 400);
-  });
-
   /* ---------- Envío de formularios (Formspree / Tally) ---------- */
   function send(endpoint, data) {
     if (!endpoint) return Promise.resolve({ test: true });
@@ -146,19 +135,57 @@
   }
   function validEmail(f) { return f.email.value && f.email.validity.valid; }
 
+  /* ---------- Masterclass: próximas fechas y apuntarse ---------- */
+  var mcForm = $("#mcForm"), mcList = [];
+  function mcWhen(x, tz, o) { o.timeZone = tz; return new Date(x.startMs).toLocaleString(ES ? "es-ES" : "en-GB", o); }
+  var MY_TZ = ""; try { MY_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+  function mcLocal(x) { // «Tokio: jueves 04:00», solo si vive en otra zona horaria
+    var o = function () { return { weekday: "long", hour: "2-digit", minute: "2-digit" }; };
+    return MY_TZ && mcWhen(x, MY_TZ, o()) !== mcWhen(x, "Europe/Madrid", o()) ? mcWhen(x, MY_TZ, o()) : "";
+  }
+  function mcDay(x) { return cap(mcWhen(x, "Europe/Madrid", { weekday: "long", day: "numeric", month: "long" })); }
+  var mcHour = function (x) { return mcWhen(x, "Europe/Madrid", { hour: "2-digit", minute: "2-digit" }); };
+  var mcInfo = function (id) { return D.mc.filter(function (m) { return m.id === id; })[0] || {}; };
+  function drawMc(sel) {
+    var box = $("#mcDates"); if (!box) return;
+    box.innerHTML = mcList.map(function (x) {
+      var m = mcInfo(x.mc), full = x.left <= 0, loc = mcLocal(x);
+      return '<label class="bk-plan"><input type="radio" name="date" value="' + esc(x.date) + '"' + (full ? " disabled" : x.date === sel ? " checked" : "") + '><span class="mc-day">' + esc(mcDay(x)) + '</span><span class="bk-kick">' + esc(mcHour(x)) + (ES ? " (hora de España)" : " (Spain time)") + (loc ? "<br>" + (ES ? "En tu hora: " : "Your time: ") + "<b>" + esc(loc) + "</b>" : "") + '</span><span class="bk-title">' + esc(m.title) + '</span><span class="bk-desc">' + esc((m.lang === "es" ? (ES ? "Español " : "Spanish ") : (ES ? "Japonés " : "Japanese ")) + m.scope) + '</span><span class="small muted">' +
+        (full ? (ES ? "Completa" : "Full") : ES ? (x.left === 1 ? "Queda 1 plaza" : "Quedan " + x.left + " plazas") : x.left === 1 ? "1 place left" : x.left + " places left") + "</span></label>";
+    }).join("");
+  }
+  function mcFail() { var b = $("#mcDates"); if (b) b.innerHTML = '<p class="full">' + (ES ? "Ahora mismo no puedo enseñarte las fechas. Recarga la página o escríbeme a " : "I can't show the dates right now. Reload the page or write to me at ") + '<a href="mailto:hola@minami-project.com">hola@minami-project.com</a>.</p>'; }
+  function loadMc(sel) {
+    return fetch("/api/public/masterclass", sel === undefined ? {} : { cache: "reload" }).then(function (r) { if (!r.ok) throw new Error("mc"); return r.json(); }).then(function (r) {
+      mcList = r.sessions; if (!mcList.length) throw new Error("mc");
+      var n = mcList.filter(function (x) { return x.left > 0; })[0];
+      if (n) $$("[data-mc-next]").forEach(function (el) { el.textContent = ES ? "Próxima: " + mcDay(n).toLowerCase() + ", " + mcHour(n) + " (hora de España)" : "Next: " + mcDay(n) + ", " + mcHour(n) + " (Spain time)"; });
+      drawMc(sel);
+    }).catch(mcFail);
+  }
+  if (window.fetch && (mcForm || $("[data-mc-next]"))) loadMc();
   if (mcForm) mcForm.addEventListener("submit", function (e) {
     e.preventDefault();
-    var err = $("#mcError");
+    var err = $("#mcError"), r = mcForm.querySelector('[name="date"]:checked'), btn = $("#mcSubmit");
+    if (!r) { err.textContent = ES ? "Elige un día." : "Pick a date."; $("#mcDates").scrollIntoView({ behavior: "smooth", block: "center" }); return; }
     if (!mcForm.name.value.trim()) { err.textContent = ES ? "Escribe tu nombre." : "Enter your name."; mcForm.name.focus(); return; }
     if (!validEmail(mcForm)) { err.textContent = ES ? "Escribe un email válido, por ejemplo nombre@correo.com." : "Enter a valid email, e.g. name@mail.com."; mcForm.email.focus(); return; }
     if (!mcForm.privacy.checked) { err.textContent = ES ? "Acepta la política de privacidad para continuar." : "Accept the privacy policy to continue."; return; }
-    err.textContent = "";
-    var fd = new FormData(mcForm); fd.append("lang", D.lang); fd.append("form", "masterclass");
-    send(D.forms.masterclass, fd).then(function () {
-      var wait = mSel.selectedOptions[0] && mSel.selectedOptions[0].hasAttribute("data-waiting");
-      $$("#mcOk [data-ok]").forEach(function (el) { el.hidden = (el.dataset.ok === "wait") !== !!wait; });
-      mcForm.hidden = true; var ok = $("#mcOk"); ok.classList.add("show"); ok.setAttribute("tabindex", "-1"); ok.focus();
-    }).catch(function () { err.textContent = ES ? "No se ha podido enviar. Inténtalo de nuevo en un momento." : "It couldn't be sent. Please try again in a moment."; });
+    err.textContent = ""; if (btn.disabled) return; btn.disabled = true;
+    var x = mcList.filter(function (y) { return y.date === r.value; })[0], email = mcForm.email.value.trim();
+    fetch("/api/masterclass", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ date: r.value, name: mcForm.name.value.trim(), email: email, lang: D.lang, tz: MY_TZ, website: mcForm.website.value }) })
+      .then(function (res) { return res.json().then(function (j) { if (!res.ok) throw new Error(j.error || "send"); }); })
+      .then(function () {
+        var m = mcInfo(x.mc), loc = mcLocal(x), z = function (ms) { return new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, ""); };
+        $("#mcOkTxt").textContent = (ES ? "Nos vemos el " + mcDay(x).toLowerCase() + " a las " + mcHour(x) + " (hora de España)" : "See you on " + mcDay(x) + " at " + mcHour(x) + " (Spain time)") + (loc ? (ES ? ", " + loc + " en tu hora" : ", " + loc + " your time") : "") + ". " +
+          (ES ? "Te he enviado los detalles a " + email + ". Si no lo ves, mira en spam." : "I've sent the details to " + email + ". If you can't see it, check your spam folder.");
+        $("#mcCal").href = "https://calendar.google.com/calendar/render?action=TEMPLATE&text=" + encodeURIComponent("MINAMI PROJECT · " + m.title) + "&dates=" + z(x.startMs) + "/" + z(x.startMs + D.mcMinutes * 6e4) + "&details=" + encodeURIComponent(ES ? "El enlace de Google Meet está en el email de confirmación." : "The Google Meet link is in the confirmation email.");
+        mcForm.hidden = true; var ok = $("#mcOk"); ok.classList.add("show"); ok.setAttribute("tabindex", "-1"); ok.focus();
+      }).catch(function (e2) {
+        btn.disabled = false;
+        if (e2.message === "full" || e2.message === "not_available") { err.textContent = ES ? "Esa fecha acaba de completarse. Elige otra." : "That date has just filled up. Pick another one."; loadMc(null); return; }
+        err.textContent = ES ? "No se ha podido enviar. Inténtalo de nuevo en un momento." : "It couldn't be sent. Please try again in a moment.";
+      });
   });
 
   $$("[data-mini]").forEach(function (f) {
@@ -336,15 +363,18 @@
       h = '<h2 id="finderTitle" style="font-size:1.8rem">' + (ES ? "¿Para quién es?" : "Who is it for?") + '</h2><div class="opts">' +
         opt("me", ES ? "Para mí" : "For me") + opt("child", ES ? "Para mi hijo o hija" : "For my child") + "</div>" + back();
     } else if (F.step === 3) {
-      h = '<h2 id="finderTitle" style="font-size:1.8rem">' + (ES ? "¿Quieres sumar clases privadas al curso?" : "Would you like to add private classes?") + '</h2><div class="opts">' +
-        opt("0", ES ? "Solo el curso" : "Course only", ES ? "Grupo, conversación semanal y tutorías" : "Group, weekly conversation and tutorials") +
-        opt("4", D.labels.addon4) + opt("8", D.labels.addon8) + "</div>" + back();
+      var c = priceOf(F.prog);
+      h = '<h2 id="finderTitle" style="font-size:1.8rem">' + (ES ? "¿Cómo prefieres aprender?" : "How would you like to learn?") + '</h2><div class="opts">' +
+        opt("0", (ES ? "En grupo · " : "In a group · ") + perMonth(c), ES ? "Hasta 6 personas de tu nivel, con conversación semanal y tutorías" : "Up to 6 people at your level, with weekly conversation and tutorials") +
+        opt("p", (ES ? "Clases privadas · desde " : "Private classes · from ") + perMonth(addonPrice("4") - founderOff("4")), ES ? "Solo para ti, a tu ritmo y con temario a medida" : "Just you, at your own pace, with a syllabus made for you") +
+        opt("4", (ES ? "Grupo + 4 privadas al mes · " : "Group + 4 private a month · ") + perMonth(c + addonPrice("4") - founderOff("4")), ES ? "Avanza con el grupo y resuelve tus dudas a solas" : "Move forward with the group and work on your own doubts one to one") +
+        opt("8", (ES ? "Grupo + 8 privadas al mes · " : "Group + 8 private a month · ") + perMonth(c + addonPrice("8") - founderOff("8")), ES ? "Lo más intensivo" : "The most intensive option") + "</div>" + back();
     } else {
       var lv, name, desc, price, cta, q, soon = false;
-      if (F.prog === "private") {
-        lv = "A1–C2"; name = ES ? "Clases privadas de español" : "Private Spanish classes";
+      if (F.prog === "private" || F.addon === "p") {
+        lv = F.addon === "p" ? prog(F.prog).level : "A1–C2"; name = ES ? "Clases privadas de español" : "Private Spanish classes";
         desc = ES ? "Temario 100 % personalizado según tus objetivos. Cualquier nivel." : "A fully personalised syllabus built around your goals. Any level.";
-        price = D.labels.priv4 + (ES ? " · 4 clases — " : " · 4 classes — ") + D.labels.priv8 + (ES ? " · 8 clases" : " · 8 classes");
+        price = [4, 8].map(function (n) { return n + (ES ? " clases: " : " classes: ") + perMonth(addonPrice(String(n)) - founderOff(String(n))); }).join(" · ");
         cta = ES ? "Reserva tus clases" : "Book your classes";
         q = { lang: "es", program: "private", addon: "4", intent: "book", who: F.who };
       } else {
@@ -353,7 +383,7 @@
           cta = ES ? "Avísame cuando abra" : "Tell me when it opens";
           q = { lang: F.lang, intent: "waitlist", waitlist: p.level, who: F.who };
         } else {
-          price = perMonth(priceOf(p.id) + addonPrice(F.addon)) + (F.addon !== "0" ? (ES ? " (curso + " + F.addon + " clases privadas)" : " (course + " + F.addon + " private classes)") : "");
+          price = perMonth(priceOf(p.id) + addonPrice(F.addon) - (F.addon !== "0" ? founderOff(F.addon) : 0)) + (F.addon !== "0" ? (ES ? " (curso + " + F.addon + " clases privadas)" : " (course + " + F.addon + " private classes)") : "");
           cta = ES ? "Reserva tu plaza" : "Book your place";
           q = { lang: F.lang, program: p.id, addon: F.addon, intent: "book", who: F.who };
         }
@@ -364,7 +394,7 @@
         (soon ? "<p>" + (ES ? "Este curso aún no está abierto. Te aviso en cuanto abra." : "This course isn't open yet. I'll let you know as soon as it opens.") + "</p>"
               : '<p class="price" style="font-family:var(--serif);font-weight:600">' + esc(price) + "</p>") +
         '<p class="small muted">' + (ES ? "Es una orientación. Confirmamos tu nivel en la masterclass o antes de empezar." : "This is a guide. We confirm your level in the masterclass or before you start.") + "</p>" +
-        '<div class="btn-row"><a class="btn btn-ink" href="' + esc(contactUrl(q)) + '">' + esc(cta) + "</a>" + "</div>" +
+        '<div class="btn-row"><a class="btn btn-ink" href="' + esc(contactUrl(q)) + '">' + esc(cta) + '</a><a class="btn" href="' + esc(D.freeUrl) + '">' + (ES ? "Probar gratis primero" : "Try it free first") + "</a></div>" +
         '<button type="button" class="back" data-restart>' + (ES ? "Empezar de nuevo" : "Start again") + "</button></div>";
     }
     var body = $("#finderBody"); body.innerHTML = h;
@@ -386,7 +416,7 @@
     if (o) {
       var v = o.dataset.v;
       if (F.step === 0) { F.lang = v; F.step = 1; }
-      else if (F.step === 1) { F.prog = v; F.step = 2; }
+      else if (F.step === 1) { F.prog = v; F.addon = "0"; F.step = 2; }
       else if (F.step === 2) { F.who = v; F.step = nextAfterWho(); }
       else if (F.step === 3) { F.addon = v; F.step = 4; }
       return draw();

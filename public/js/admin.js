@@ -406,7 +406,7 @@
         <p class="small muted">El alumno lo ve en su área (Clases → Clases dadas) y el vocabulario se le suma a su lista. Para borrarlo, vacía los tres campos y guarda.</p>
       </form>`;
   }
-  const noteBtn = (x) => x.status !== "cancelled" && x.startMs <= Date.now()
+  const noteBtn = (x) => x.kind !== "masterclass" && x.status !== "cancelled" && x.startMs <= Date.now()
     ? `<button type="button" class="link p-linkbtn" data-sess-note="${esc(sessKey(x))}">${x.note ? "✓ Resumen" : "Escribir resumen"}</button>` : "";
   const calLinks = (u) => {
     const webcal = u.replace(/^https?:/, "webcal:");
@@ -432,10 +432,12 @@
           <span class="p-sess-t">${esc(x.local.slice(11))}</span>
           <span class="p-sess-n">${esc(x.title)} <span class="muted small">· ${x.minutes} min</span> ${st}</span>
           <span class="p-nowrap">
-            ${x.kind === "tutoring" ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}">Cancelar</button>` : x.status === "scheduled" ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}">Cancelar</button> · <button type="button" class="link p-linkbtn" data-sess-move="${esc(key)}">Mover</button>`
+            ${x.kind === "masterclass" ? (x.status === "scheduled" && x.startMs > Date.now() ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}" data-people="${x.people.length}">Cancelar</button>` : "") : x.kind === "tutoring" ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}">Cancelar</button>` : x.status === "scheduled" ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}">Cancelar</button> · <button type="button" class="link p-linkbtn" data-sess-move="${esc(key)}">Mover</button>`
               : `<button type="button" class="link p-linkbtn" data-sess-restore="${esc(key)}">Deshacer</button>`}
             ${noteBtn(x) ? " · " + noteBtn(x) : ""}
           </span>
+          ${x.kind === "masterclass" && x.status !== "cancelled" ? `<details class="full p-mc"><summary class="small">${x.people.length} de ${x.seats} apuntados</summary><p class="small muted">${esc(x.topic)}${x.meet ? ` · <a class="link" href="${esc(safeUrl(x.meet))}" target="_blank" rel="noopener">Meet</a>` : ""}</p>
+            ${x.people.length ? `<ul class="small">${x.people.map((p) => `<li>${esc(p.name)} · <a href="mailto:${esc(p.email)}">${esc(p.email)}</a> · ${p.lang === "en" ? "inglés" : "español"}${p.tz && p.tz !== "Europe/Madrid" ? " · " + esc(MP.tzCity(p.tz, "es")) : ""}</li>`).join("")}</ul>` : `<p class="small muted">Todavía nadie.</p>`}</details>` : ""}
           ${noting === key && !inRecent ? noteForm(x) : ""}
           ${moving === key ? `
             <form class="p-move full" data-key="${esc(key)}">
@@ -760,7 +762,7 @@
       if ("moveCancel" in d) { moving = null; return show("calendario"); }
       if (d.sessCancel || d.sessRestore) {
         const [src, ref, orig] = (d.sessCancel || d.sessRestore).split("|");
-        if (d.sessCancel && !confirm("¿Cancelar esta clase?")) return;
+        if (d.sessCancel && !confirm(src === "m" ? `¿Cancelar esta masterclass?${Number(d.people) ? ` Se avisará por email a ${d.people === "1" ? "la persona apuntada" : `las ${d.people} personas apuntadas`}.` : ""} No se puede deshacer.` : "¿Cancelar esta clase?")) return;
         const notify = !!document.getElementById("calNotify")?.checked;
         await api("/api/admin/sessions", { method: "POST", json: { src, ref, orig, action: d.sessCancel ? "cancel" : "restore", notify } });
         return show("calendario");

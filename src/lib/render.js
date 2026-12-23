@@ -1,7 +1,7 @@
 /* Convierte el contenido bilingüe de cada página en HTML final de un solo idioma.
    Todo esto ocurre al compilar: el HTML publicado ya lleva fichas, precios y FAQ. */
 import { parse } from "node-html-parser";
-import { CONFIG, INCLUDES, PROGRAMS, PRIVATE, MASTERCLASS, STEPS, FAQ, pageUrl } from "../data/site.js";
+import { CONFIG, INCLUDES, PROGRAMS, PRIVATE, STEPS, FAQ, pageUrl } from "../data/site.js";
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const t = (o, lang) => (o == null ? "" : typeof o === "string" ? o : (o[lang] ?? o.es));
@@ -91,34 +91,6 @@ function faq(lang) {
   }).join("");
 }
 
-export function mcDate(m, lang) {
-  if (!m.date) return { label: lang === "es" ? "Sin fecha todavía" : "No date yet", waiting: true };
-  const d = new Date(m.date);
-  const loc = lang === "es" ? "es-ES" : "en-GB";
-  const f = d.toLocaleDateString(loc, { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Madrid" });
-  const h = d.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Madrid" });
-  return { label: f.charAt(0).toUpperCase() + f.slice(1) + ", " + h + (lang === "es" ? " (hora de España)" : " (Spain time)"), waiting: false };
-}
-
-function masterclassCards(lang) {
-  const es = lang === "es";
-  return MASTERCLASS.map((m) => {
-    const d = mcDate(m, lang);
-    return `<article class="pcard${d.waiting ? " soon" : ""}">
-      <span class="lv">${esc(m.scope)}</span>
-      <h4>${esc(t(m.title, lang))}</h4>
-      <p class="tag">${m.lang === "es" ? (es ? "Español" : "Spanish") : (es ? "Japonés" : "Japanese")} · ${esc(d.label)}</p>
-      <p class="for">${esc(t(m.take, lang))}</p>
-      <dl>
-        <dt>${es ? "Idioma" : "Language"}</dt><dd>${esc(t(m.taught, lang))}</dd>
-        <dt>${es ? "Duración" : "Length"}</dt><dd>60 min</dd>
-        <dt>${es ? "Plazas" : "Places"}</dt><dd>${es ? "Limitadas" : "Limited"}</dd>
-      </dl>
-      <button type="button" class="btn ${d.waiting ? "" : "btn-ink"}" data-mc="${m.id}">${d.waiting ? (es ? "Avísame de la próxima" : "Tell me about the next one") : (es ? "Guarda tu plaza" : "Save your place")}</button>
-    </article>`;
-  }).join("");
-}
-
 import { existsSync } from "node:fs";
 const PHOTO = "/img/paula.jpg"; // sube la foto a public/img/paula.jpg
 
@@ -134,17 +106,8 @@ export function renderPage(html, lang) {
   root.querySelectorAll("[data-private]").forEach((el) => el.set_content(privateCards(lang)));
   root.querySelectorAll("[data-steps]").forEach((el) => el.set_content(steps(lang, el.getAttribute("data-steps") === "long")));
   const fl = root.querySelector("#faqList"); if (fl) fl.set_content(faq(lang));
-  const mc = root.querySelector("#mcList"); if (mc) mc.set_content(masterclassCards(lang));
-  const ms = root.querySelector("#m-session");
-  if (ms) ms.set_content(MASTERCLASS.map((m) => `<option value="${m.id}"${mcDate(m, lang).waiting ? " data-waiting" : ""}>${esc(m.scope)} · ${esc(t(m.title, lang))} — ${esc(mcDate(m, lang).label)}</option>`).join(""));
-  const mcs = root.querySelector("#mcSubmit");
-  if (mcs) mcs.set_content(mcDate(MASTERCLASS[0], lang).waiting ? (lang === "es" ? "Apúntame a la lista de espera" : "Add me to the waiting list") : (lang === "es" ? "Guarda mi plaza" : "Save my place"));
-
-  // «Probar gratis»: dice si ya hay fecha para la próxima masterclass
-  const next = MASTERCLASS.filter((m) => m.date).sort((a, b) => a.date.localeCompare(b.date))[0];
-  root.querySelectorAll("[data-mc-status]").forEach((el) => { el.set_content(esc(lang === "es"
-    ? "Masterclass de 60 min en grupo, sin tarjeta" + (next ? ". " + mcDate(next, lang).label : ". Te aviso de la próxima fecha")
-    : "60-min group masterclass, no card needed" + (next ? ". " + mcDate(next, lang).label : ". I'll tell you the next date"))); el.removeAttribute("data-mc-status"); });
+  // «Probar gratis»: site.js lo cambia por la próxima fecha; esto es lo que se ve hasta entonces
+  root.querySelectorAll("[data-mc-next]").forEach((el) => el.set_content(lang === "es" ? "Masterclass en grupo, los miércoles a las 20:00 (hora de España)" : "Group masterclass, Wednesdays at 20:00 (Spain time)"));
 
   // Foto de la fundadora: se usa si existe public/img/paula.jpg
   if (existsSync("public" + PHOTO)) {
@@ -248,7 +211,7 @@ export function courseHtml(id, lang) {
       <p class="course-price">${esc(priceText(p.price, lang))}</p>
       <div class="btn-row">
         <a class="btn btn-ink" href="${esc(book)}">${es ? "Reserva tu plaza" : "Book your place"}</a>
-        <a class="btn" href="${esc(pageUrl("masterclass", lang))}">${es ? "Prueba la masterclass gratuita" : "Try the free masterclass"}</a>
+        <a class="btn" href="${esc(pageUrl("masterclass", lang))}">${es ? "Probar gratis" : "Try it free"}</a>
       </div>
     </div>
     <span class="glyph" aria-hidden="true">${esc(p.level.replace("–", "·"))}</span>

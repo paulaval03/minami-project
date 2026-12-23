@@ -1,38 +1,30 @@
-  <div class="wrap page-hero">
+  <div class="wrap page-hero bk-hero">
     <div>
       <p class="kicker"><span class="es">Masterclass gratuita</span><span class="en">Free masterclass</span></p>
       <h1><span class="es">Una hora gratis para ver cómo se aprende aquí.</span><span class="en">One free hour to see how we learn here.</span></h1>
-      <p class="lead"><span class="es">Una sesión en directo, en grupo reducido y con plazas limitadas. Sales con algo que puedes usar el mismo día, no con una demostración.</span><span class="en">A live session, in a small group, with limited places. You leave with something you can use the same day, not with a demo.</span></p>
-      <div class="btn-row"><a class="btn btn-ink" href="#/masterclass" data-scroll="mcList"><span class="es">Elige tu sesión</span><span class="en">Choose your session</span></a></div>
+      <p class="lead"><span class="es">En directo y en grupo reducido. Sales con algo que puedes usar el mismo día. Sin tarjeta y sin compromiso.</span><span class="en">Live and in a small group. You leave with something you can use the same day. No card, no commitment.</span></p>
     </div>
-    <span class="glyph" aria-hidden="true">会</span>
   </div>
 
-  <section class="sec tint">
-    <div class="wrap">
-      <h2><span class="es">Sesiones</span><span class="en">Sessions</span></h2>
-      <p><span class="es">Cada sesión está pensada para un punto de partida distinto. Elige la tuya.</span><span class="en">Each session is designed for a different starting point. Choose yours.</span></p>
-      <div class="cards" id="mcList"></div>
-    </div>
-  </section>
-
-  <section class="sec">
+  <section class="sec" style="padding-top:0">
     <div class="wrap contact">
       <div>
-        <h2 id="mcFormTitle"><span class="es">Guarda tu plaza</span><span class="en">Save your place</span></h2>
         <form class="form" id="mcForm" novalidate>
+          <h2 class="full bk-h"><span class="bk-n" aria-hidden="true">1</span><span class="es">Elige día</span><span class="en">Pick a date</span></h2>
+          <div class="full"><div class="mc-dates" id="mcDates" role="radiogroup" aria-label="Fechas / Dates"><p class="muted">…</p></div></div>
+          <h2 class="full bk-h"><span class="bk-n" aria-hidden="true">2</span><span class="es">¿A quién le envío el enlace?</span><span class="en">Who should I send the link to?</span></h2>
           <div><label for="m-name"><span class="es">Nombre</span><span class="en">Name</span></label><input id="m-name" name="name" required autocomplete="name"></div>
           <div><label for="m-email">Email</label><input id="m-email" name="email" type="email" required autocomplete="email"></div>
-          <div class="full"><label for="m-session"><span class="es">Sesión</span><span class="en">Session</span></label><select id="m-session" name="session"></select></div>
+          <div class="mc-hp" aria-hidden="true"><label>Web <input name="website" tabindex="-1" autocomplete="off"></label></div>
           <div class="full"><label class="check"><input type="checkbox" name="privacy" required> <span><span class="es">He leído y acepto la</span><span class="en">I have read and accept the</span> <a href="#/privacidad"><span class="es">política de privacidad</span><span class="en">privacy policy</span></a></span></label></div>
           <p class="full small" id="mcError" role="alert" style="color:var(--accent);margin:0"></p>
-          <div class="full"><button class="btn btn-ink" type="submit" id="mcSubmit"></button></div>
+          <div class="full"><button class="btn btn-ink bk-go" type="submit" id="mcSubmit"><span class="es">Guardar mi plaza gratis</span><span class="en">Save my free place</span></button></div>
         </form>
         <div class="ok" id="mcOk" role="status">
-          <h3 data-ok="yes"><span class="es">Plaza guardada.</span><span class="en">Place saved.</span></h3>
-          <p data-ok="yes"><span class="es">Te escribo con el enlace y los detalles.</span><span class="en">I'll email you the link and the details.</span></p>
-          <h3 data-ok="wait"><span class="es">Apuntado.</span><span class="en">You're on the list.</span></h3>
-          <p data-ok="wait"><span class="es">Te escribo en cuanto haya fecha, antes de anunciarla.</span><span class="en">I'll write to you as soon as there's a date, before announcing it.</span></p>
+          <h3><span class="es">Plaza guardada.</span><span class="en">Place saved.</span></h3>
+          <p id="mcOkTxt"></p>
+          <div class="btn-row"><a class="btn btn-ink" id="mcCal" target="_blank" rel="noopener"><span class="es">Añadir a Google Calendar</span><span class="en">Add to Google Calendar</span></a>
+            <a class="btn" href="#/contacto" data-contact='{"intent":"book"}'><span class="es">Ver clases y precios</span><span class="en">See classes and prices</span></a></div>
         </div>
       </div>
       <aside class="side">
@@ -40,7 +32,7 @@
           <dt><span class="es">Duración</span><span class="en">Length</span></dt><dd>60 min</dd>
           <dt><span class="es">Precio</span><span class="en">Price</span></dt><dd><span class="es">Gratuita</span><span class="en">Free</span></dd>
           <dt><span class="es">Dónde</span><span class="en">Where</span></dt><dd>Google Meet</dd>
-          <dt><span class="es">¿No puedes ese día?</span><span class="en">Can't make that day?</span></dt><dd><span class="es">Apúntate igual y te aviso de la siguiente.</span><span class="en">Sign up anyway and I'll tell you about the next one.</span></dd>
+          <dt><span class="es">Cuándo</span><span class="en">When</span></dt><dd><span class="es">Cuatro al mes, los miércoles a las 20:00 (hora de España)</span><span class="en">Four a month, Wednesdays at 20:00 (Spain time)</span></dd>
         </dl>
         <p class="small muted" style="margin-top:1.5rem"><span class="es">¿Tienes alguna duda antes de apuntarte?</span><span class="en">Any questions before you sign up?</span> <a class="link" href="#/contacto" data-contact='{"intent":"question"}'><span class="es">Escríbeme</span><span class="en">Write to me</span></a></p>
       </aside>
