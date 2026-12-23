@@ -43,7 +43,7 @@ h1,h2,h3,h4{font-family:var(--serif);font-weight:600;line-height:1.12;margin:0 0
 h1{font-size:clamp(2.6rem,6.4vw,5.6rem);line-height:1.04}
 h2{font-size:clamp(1.9rem,3.8vw,3.1rem)}
 h3{font-size:clamp(1.3rem,2vw,1.6rem)}
-p{margin:0 0 1em;max-width:62ch}
+p{margin:0 0 1em;max-width:48rem;text-wrap:pretty}
 .lead{font-size:clamp(1.12rem,1.6vw,1.3rem);line-height:1.6;color:var(--ink)}
 .muted{color:var(--mute)}
 .small{font-size:.9rem}
@@ -205,7 +205,7 @@ p{margin:0 0 1em;max-width:62ch}
 
 /* Problem rows */
 .levels{margin-top:2rem;border-top:1px solid var(--line)}
-.lvl{display:grid;grid-template-columns:7rem minmax(0,1fr) minmax(0,1fr);gap:1.5rem;padding:1.6rem 0;border-bottom:1px solid var(--line)}
+.lvl{display:grid;grid-template-columns:8rem minmax(0,1fr) minmax(0,1fr);gap:1.5rem;padding:1.6rem 0;border-bottom:1px solid var(--line)}
 .lvl .code{font-family:var(--serif);font-size:2.4rem;line-height:1;font-weight:600}
 .lvl q{font-family:var(--serif);font-size:1.25rem;quotes:"«" "»";display:block;margin-bottom:.3rem}
 [data-lang="en"] .lvl q{quotes:"“" "”"}
@@ -828,3 +828,20 @@ body.mp-loading::before{content:"";position:fixed;top:0;left:0;z-index:9999;heig
 .summary .sum-off{font-weight:600}
 .summary .sum-total s{font-weight:400;font-size:1rem;color:var(--mute)}
 .founder-note[hidden]{display:none}
+/* Notas sueltas, recuadros y respuestas: ocupan todo el ancho de su bloque */
+main .wrap>p.small,main .pgroup>p.small,.founder-note p,.faq p{max-width:none}
+.lvl .code{white-space:nowrap}
+.more-note{max-width:none}
+/* Tabla de precios en el móvil: cada producto en bloque, con el precio a la vista */
+@media (max-width:700px){
+  .t-stack{min-width:0}
+  .t-stack thead{display:none}
+  .t-stack tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.3rem 1rem;padding:1rem 0;border-bottom:1px solid var(--line)}
+  .t-stack th,.t-stack td{display:block;border:0;padding:0;width:auto}
+  .t-stack td:not(.num){grid-column:1/-1;grid-row:2}
+  .t-stack td.num{grid-column:2;grid-row:1}
+}
+@media (max-width:480px){
+  .filters{display:grid;grid-template-columns:auto auto auto minmax(0,auto);width:100%}
+  .filters button{padding:.65rem .35rem;font-size:.88rem;white-space:normal;line-height:1.2}
+}

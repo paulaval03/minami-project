@@ -7,7 +7,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const t = (o, lang) => (o == null ? "" : typeof o === "string" ? o : (o[lang] ?? o.es));
 const ph = (s) => (s ? ` <span class="ph">${esc(s)}</span>` : "");
 
-export const eur = (n, lang) => (lang === "es" ? `${n} €` : `€${n}`);
+export const eur = (n, lang) => (lang === "es" ? `${n}\u00a0€` : `€${n}`);
 export const perMonth = (n, lang) => eur(n, lang) + (lang === "es" ? "/mes" : "/month");
 const priceOf = (key) => key === "founder4" ? CONFIG.founder?.prices?.[4] : key === "founder8" ? CONFIG.founder?.prices?.[8] : CONFIG.prices[key];
 export const priceText = (key, lang) => (priceOf(key) == null ? "" : perMonth(priceOf(key), lang));

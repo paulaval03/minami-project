@@ -7,7 +7,7 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
-  var eur = function (n) { return ES ? n + " €" : "€" + n; };
+  var eur = function (n) { return ES ? n + "\u00a0€" : "€" + n; };
   var perMonth = function (n) { return eur(n) + D.labels.perMonth; };
   var prog = function (id) { return D.programs.filter(function (p) { return p.id === id; })[0]; };
   var isActive = function (id) { var p = prog(id); return !!p && !p.soon; };
