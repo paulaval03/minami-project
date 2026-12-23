@@ -812,6 +812,12 @@ function expectedCents(program, n) {
 }
 // Descuento mensual del precio fundador en céntimos (0 si ese pack no lo tiene)
 const founderCents = (n) => { const f = CONFIG.founder?.prices?.[n], p = CONFIG.prices["priv" + n]; return f && p > f ? Math.round((p - f) * 100) : 0; };
+const FOUNDER_SEATS = Number(CONFIG.founder?.seats) || 0;
+async function founderLeft(env) {
+  if (!CONFIG.founder?.enabled) return 0;
+  const r = await env.DB.prepare(`SELECT value FROM settings WHERE key = 'founder_used'`).first();
+  return Math.max(0, FOUNDER_SEATS - (Number(r?.value) || 0));
+}
 function parseRef(ref) {
   // Formato: <curso>_<privadas>_<idioma>, p. ej. "es-a1a2_4_en" o "private_8_es"
   const m = /^([a-z0-9-]+)_(0|4|8)_(es|en)$/.exec(ref || "");
@@ -880,6 +886,7 @@ async function stripeWebhook(req, env, url, ctx) {
     if (amountOk) {
       await env.DB.prepare(`INSERT INTO enrollments (user_id, program, private_n, stripe_sub, discount_c, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
         .bind(u.id, ref.program, ref.n, o.subscription, isFounder ? discountC : 0, now()).run();
+      if (isFounder) await env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('founder_used', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run();
     } else {
       // No sabemos con certeza qué ha comprado: se guarda la suscripción en una nota y la profesora lo revisa
       await env.DB.prepare(`UPDATE users SET notes = trim(coalesce(notes, '') || ' [Stripe ' || ? || ': revisar lo contratado]') WHERE id = ?`).bind(o.subscription, u.id).run();
@@ -897,6 +904,7 @@ async function stripeWebhook(req, env, url, ctx) {
       `${u.name} (${email}) acaba de pagar en Stripe.`,
       amountOk ? `Lo contratado: ${comboText(ref.program, ref.n)}${discountC ? `, con ${isFounder ? "el precio fundador" : "un descuento"} (−${discountC / 100} €${isFounder ? "/mes" : ""})` : ""}. Ya está en su ficha; solo falta asignarle grupo${ref.n ? " y el horario de las privadas" : ""}.`
                : "No he podido saber con seguridad qué ha contratado (pagó sin pasar por el formulario de la web o el importe no coincide). Revísalo en Stripe y añádelo en su ficha.",
+      isFounder && amountOk ? `Plazas de precio fundador que quedan: ${await founderLeft(env)} de ${FOUNDER_SEATS}.` : "",
       lead?.who === "child" ? "En el formulario indicó que las clases son para su hijo o hija: pon el nombre del niño o la niña en su ficha («Si es menor»)." : "",
       lead?.message ? `Su mensaje en el formulario: ${lead.message}` : "",
       invited ? "Le ha llegado por email su enlace para crear la contraseña." : u.pw ? "Ya tenía cuenta en el área de alumnos." : "No se ha podido enviar el email de acceso: genera el enlace desde su ficha y envíaselo."
@@ -1040,6 +1048,10 @@ async function api(req, env, url, ctx) {
   // Reserva desde la web justo antes de ir al pago. No se avisa a Paula al momento:
   // si el pago se completa le llega «Nueva matrícula»; si no, a la hora le llega «Reserva sin terminar».
   // Grupos abiertos para la web pública: horario y plazas libres. Sin nombres de grupo ni enlaces de clase.
+  // Plazas de precio fundador que quedan, sumando los dos packs. Se cuentan los pagos hechos con el descuento
+  if (path === "/api/public/founder" && m === "GET") {
+    return new Response(JSON.stringify({ left: await founderLeft(env) }), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=30" } });
+  }
   if (path === "/api/public/groups" && m === "GET") {
     const { results } = await env.DB.prepare(
       `SELECT g.id, g.program, g.start_date, g.end_date, g.slots,

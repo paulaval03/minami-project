@@ -24,6 +24,22 @@
   });
   addEventListener("scroll", function () { $("#hdr").classList.toggle("scrolled", scrollY > 8); }, { passive: true });
 
+  /* ---------- Precio fundador: se ofrece mientras queden plazas ---------- */
+  var founderLeft = null; // null = aún no se sabe; se trata como disponible
+  function founderOff(a) { // descuento mensual en euros de ese pack (0 si no hay o ya se han cubierto las plazas)
+    var F_ = D.founder;
+    if (!F_ || !F_.enabled || founderLeft === 0 || !F_.prices || !F_.prices[a] || !F_.codes || !F_.codes[a]) return 0;
+    return Math.max(0, addonPrice(a) - F_.prices[a]);
+  }
+  if (D.founder && D.founder.enabled && window.fetch && ($("#contactForm") || $(".founder-note"))) {
+    fetch("/api/public/founder").then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
+      if (!r || typeof r.left !== "number") return;
+      founderLeft = r.left;
+      if (!founderLeft) $$(".founder-note").forEach(function (n) { n.hidden = true; });
+      if ($("#contactForm")) updateForm();
+    }).catch(function () {});
+  }
+
   /* ---------- Filtros de la página de precios ---------- */
   function setFilter(f) {
     $$("[data-f]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.f === f)); });
@@ -176,10 +192,12 @@
     }
     var sum = $("#f-summary");
     if (lines.length) {
-      var total = lines.reduce(function (a, l) { return a + l[1]; }, 0);
+      var total = lines.reduce(function (a, l) { return a + l[1]; }, 0), off = founderOff(ad.value), full = total;
+      if (off) { lines.push([ES ? "Precio fundador" : "Founding price", -off]); total -= off; }
       sum.innerHTML = '<p class="lbl">' + (ES ? "Tu suscripción mensual" : "Your monthly subscription") + "</p><ul>" +
-        lines.map(function (l) { return "<li><span>" + esc(l[0]) + "</span><span>" + esc(perMonth(l[1])) + "</span></li>"; }).join("") +
-        '</ul><p class="sum-total"><span>Total</span><span>' + esc(perMonth(total)) + '</span></p><p class="small muted">' +
+        lines.map(function (l) { return "<li" + (l[1] < 0 ? ' class="sum-off"' : "") + "><span>" + esc(l[0]) + "</span><span>" + (l[1] < 0 ? "−" : "") + esc(perMonth(Math.abs(l[1]))) + "</span></li>"; }).join("") +
+        '</ul><p class="sum-total"><span>Total</span><span>' + (off ? "<s>" + esc(eur(full)) + "</s> " : "") + esc(perMonth(total)) + "</span></p>" +
+        (off ? '<p class="small">' + (ES ? "Por ser de las " + esc(D.founder.seats) + " primeras personas, pagas este precio mientras mantengas la suscripción. El descuento se aplica solo al pagar." : "As one of the first " + esc(D.founder.seats) + " people, you pay this price for as long as you keep your subscription. The discount is applied automatically at checkout.") + "</p>" : "") + '<p class="small muted">' +
         (ES ? "Un solo cargo al mes, sin permanencia. El pago se hace en la página segura de Stripe." : "One monthly charge, no lock-in. Payment is made on Stripe's secure page.") + "</p>";
       sum.hidden = false;
     } else { sum.hidden = true; sum.innerHTML = ""; }
@@ -235,7 +253,7 @@
             "&client_reference_id=" + encodeURIComponent(key.replace(":", "_") + "_" + D.lang) +
             "&locale=" + D.lang + // la página de pago, en el idioma de la web
             // Precio fundador de las privadas: el código se aplica solo (Stripe lo rechaza si ya se agotó)
-            (D.founder && D.founder.enabled && D.founder.codes && D.founder.codes[a] ? "&prefilled_promo_code=" + encodeURIComponent(D.founder.codes[a]) : "");
+            (founderOff(a) ? "&prefilled_promo_code=" + encodeURIComponent(D.founder.codes[a]) : "");
           return;
         }
         form.hidden = true;

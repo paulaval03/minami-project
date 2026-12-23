@@ -825,3 +825,6 @@ body.mp-loading::before{content:"";position:fixed;top:0;left:0;z-index:9999;heig
 .p-rmf{display:inline-flex;margin:0 0 0 .8rem;font-size:.9rem}
 .p-price s{font-size:1.1rem;font-weight:400}
 .p-off{margin:0 0 .8rem;display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem}
+.summary .sum-off{font-weight:600}
+.summary .sum-total s{font-weight:400;font-size:1rem;color:var(--mute)}
+.founder-note[hidden]{display:none}
