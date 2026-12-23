@@ -47,7 +47,7 @@
     return data;
   }
 
-  const fmtSize = (n) => !n ? "" : n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1048576).toFixed(1).replace(".", ",") + " MB";
+  const fmtSize = (n) => !n ? "" : n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + " KB" : (document.documentElement.lang === "en" ? (n / 1048576).toFixed(1) : (n / 1048576).toFixed(1).replace(".", ",")) + " MB";
   const fmtDate = (d, lang) => {
     if (!d) return "";
     const date = typeof d === "number" ? new Date(d) : new Date(d + "T12:00:00");
@@ -60,6 +60,8 @@
     const l = p.lang === "ja" ? (lang === "en" ? "Japanese" : "Japonés") : (lang === "en" ? "Spanish" : "Español");
     return `${l} ${p.level} · ${p.name}`;
   };
+  const CITY_ES = { Madrid: "Madrid", London: "Londres", Paris: "París", Berlin: "Berlín", Rome: "Roma", Brussels: "Bruselas", Lisbon: "Lisboa", Dublin: "Dublín", Zurich: "Zúrich", Vienna: "Viena", Warsaw: "Varsovia", Prague: "Praga", Athens: "Atenas", Stockholm: "Estocolmo", Copenhagen: "Copenhague", Moscow: "Moscú", Istanbul: "Estambul", Amsterdam: "Ámsterdam", Tokyo: "Tokio", Seoul: "Seúl", Shanghai: "Shanghái", Hong_Kong: "Hong Kong", Singapore: "Singapur", Dubai: "Dubái", Amman: "Amán", Cairo: "El Cairo", Kolkata: "Calcuta", Calcutta: "Calcuta", Sydney: "Sídney", New_York: "Nueva York", Los_Angeles: "Los Ángeles", Mexico_City: "Ciudad de México", Sao_Paulo: "São Paulo", Bogota: "Bogotá", Havana: "La Habana", Canary: "Canarias" };
+  const tzCity = (tz, lang) => { const c = String(tz || "").split("/").pop(); return (lang !== "en" && CITY_ES[c]) || c.replace(/_/g, " "); };
   const MAX_FILE = 20 * 1024 * 1024;
 
   // Copia de la última pantalla para pintar al instante al volver (solo en esta pestaña del navegador)
@@ -159,5 +161,5 @@
   }
   const chatAttach = (label) => `<label class="chat-att" title="${esc(label)}" aria-label="${esc(label)}"><input type="file" class="chat-fin" hidden>${icon("clip")}</label>`;
 
-  window.MP = { cache, typing, icon, install, installHtml, chatBody, chatAttach, chatList, DATA, esc, safeUrl, richText, api, fmtSize, fmtDate, program, programLabel, MAX_FILE };
+  window.MP = { cache, typing, icon, install, installHtml, chatBody, chatAttach, chatList, DATA, esc, safeUrl, richText, api, fmtSize, fmtDate, program, programLabel, tzCity, MAX_FILE };
 })();

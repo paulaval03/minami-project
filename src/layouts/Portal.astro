@@ -12,6 +12,9 @@ import "@fontsource/shippori-mincho/latin-600.css";
 import "@fontsource/shippori-mincho/latin-ext-600.css";
 import "@fontsource/shippori-mincho/latin-700.css";
 import "@fontsource/shippori-mincho/latin-ext-700.css";
+import sans400 from "@fontsource/albert-sans/files/albert-sans-latin-400-normal.woff2?url";
+import sans500 from "@fontsource/albert-sans/files/albert-sans-latin-500-normal.woff2?url";
+import serif600 from "@fontsource/shippori-mincho/files/shippori-mincho-latin-600-normal.woff2?url";
 import "../styles/global.css";
 import { CONFIG, PROGRAMS, INCLUDES } from "../data/site.js";
 
@@ -42,6 +45,7 @@ const data = {
 <title>{title}</title>
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+{[sans400, sans500, serif600].map((f) => <link rel="preload" href={f} as="font" type="font/woff2" crossorigin>)}
 <link rel="preload" href="/fonts/yuji-syuku-a.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body class="portal">

@@ -75,7 +75,8 @@
         var same = items.every(function (x) { return x.time === items[0].time; });
         return same ? join(items.map(function (x) { return x.day; })) + ", " + items[0].time : items.map(function (x) { return x.day + " " + x.time; }).join(" · ");
       };
-      var city = myTz.split("/").pop().replace(/_/g, " ");
+      var CITY_ES = { Madrid: "Madrid", London: "Londres", Paris: "París", Berlin: "Berlín", Rome: "Roma", Brussels: "Bruselas", Lisbon: "Lisboa", Dublin: "Dublín", Zurich: "Zúrich", Vienna: "Viena", Warsaw: "Varsovia", Prague: "Praga", Athens: "Atenas", Stockholm: "Estocolmo", Copenhagen: "Copenhague", Moscow: "Moscú", Istanbul: "Estambul", Amsterdam: "Ámsterdam", Tokyo: "Tokio", Seoul: "Seúl", Shanghai: "Shanghái", Hong_Kong: "Hong Kong", Singapore: "Singapur", Dubai: "Dubái", Amman: "Amán", Cairo: "El Cairo", Kolkata: "Calcuta", Calcutta: "Calcuta", Sydney: "Sídney", New_York: "Nueva York", Los_Angeles: "Los Ángeles", Mexico_City: "Ciudad de México", Sao_Paulo: "São Paulo", Bogota: "Bogotá", Havana: "La Habana", Canary: "Canarias" };
+      var city = myTz.split("/").pop(); city = (ES && CITY_ES[city]) || city.replace(/_/g, " ");
       var html = list.map(function (g) {
         var spain = describe(g, "Europe/Madrid"), mine = myTz ? describe(g, myTz) : spain;
         var started = !g.start_date || g.start_date <= today;
@@ -232,6 +233,7 @@
           // Stripe Payment Link: una sola suscripción con el curso y, si las hay, las clases privadas
           location.href = link + (link.indexOf("?") > -1 ? "&" : "?") + "prefilled_email=" + encodeURIComponent(form.email.value) +
             "&client_reference_id=" + encodeURIComponent(key.replace(":", "_") + "_" + D.lang) +
+            "&locale=" + D.lang + // la página de pago, en el idioma de la web
             // Precio fundador de las privadas: el código se aplica solo (Stripe lo rechaza si ya se agotó)
             (D.founder && D.founder.enabled && D.founder.codes && D.founder.codes[a] ? "&prefilled_promo_code=" + encodeURIComponent(D.founder.codes[a]) : "");
           return;

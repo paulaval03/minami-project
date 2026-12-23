@@ -81,7 +81,7 @@
       forgot: "Forgot your password?", forgotTitle: "Reset your password", forgotLead: "Enter the email you signed up with and we'll send you a link to choose a new password.",
       sendLink: "Send link", forgotSent: "If there's an account with that email, we've just sent you the link. Check your spam folder too.", backLogin: "← Back to sign in",
       resetTitle: (n) => `Hi, ${n}. Choose a new password`, resetBtn: "Save and sign in",
-      inst: { title: "Install the MINAMI app", lead: "Your classes one tap away, full screen, no need to look for the website.", btn: "Install", ios: "On iPhone: tap Share (the square with the arrow), then «Add to Home Screen».", other: "Open your browser menu and choose «Install app» or «Add to Home Screen».", later: "Not now" },
+      inst: { title: "Install the MINAMI app", lead: "Your classes one tap away, full screen, no need to look for the website.", btn: "Install", ios: "On iPhone: tap Share (the square with the arrow), then “Add to Home Screen”.", other: "Open your browser menu and choose “Install app” or “Add to Home Screen”.", later: "Not now" },
       notesT: "Your class summaries", lastNote: "Summary of your last class", vocabT: "Vocabulary", practiceT: "To practise", myVocab: "Your vocabulary",
       myVocabLead: "All the new vocabulary from your classes, most recent first.", moreNotes: "See earlier summaries", allNotes: "See all summaries", noteMark: "with summary",
       attach: "Attach a file or photo", tooBig: "The file is larger than 20 MB.",
@@ -127,10 +127,14 @@
     try { localStorage.setItem("mp-lang", l); } catch {}
     if (persist && me) api("/api/me", { method: "PUT", json: { lang: l } }).catch(() => {});
     render();
+    chatLabels();
   }
 
   function renderTools() {
     document.getElementById("pArea").textContent = t("area");
+    document.documentElement.lang = lang;
+    document.title = t("area") + " | MINAMI PROJECT";
+    document.querySelector('link[rel="manifest"]').href = lang === "en" ? "/portal/manifest-en.webmanifest" : "/portal/manifest.webmanifest";
     tools.innerHTML = `
       <div class="langs" role="group" aria-label="Idioma / Language">
         ${["es", "en"].map((l) => l === lang ? `<span class="on" aria-current="true">${l.toUpperCase()}</span>` : `<button type="button" data-lang="${l}" lang="${l}">${l.toUpperCase()}</button>`).join("")}
@@ -207,7 +211,7 @@
           <div><label for="aEmail">${t("email")}</label><input id="aEmail" type="email" value="${esc(inv.email)}" autocomplete="username" readonly></div>
           <div><label for="aPw">${t("password")}</label><input id="aPw" type="password" autocomplete="new-password" minlength="10" required><p class="small muted p-hint">${t("pwRule")}</p></div>
           <div><label for="aPw2">${t("pw2")}</label><input id="aPw2" type="password" autocomplete="new-password" required></div>
-          ${inv.learner && !inv.reset ? `<label class="check"><input type="checkbox" id="aConsent"> <span>${esc(t("consent", inv.learner))} <a href="/es/privacidad/" target="_blank" rel="noopener">${lang === "en" ? "Privacy policy (ES)" : "Política de privacidad"}</a></span></label>` : ""}
+          ${inv.learner && !inv.reset ? `<label class="check"><input type="checkbox" id="aConsent"> <span>${esc(t("consent", inv.learner))} <a href="${lang === "en" ? "/en/privacy-policy/" : "/es/privacidad/"}" target="_blank" rel="noopener">${lang === "en" ? "Privacy policy" : "Política de privacidad"}</a></span></label>` : ""}
           <p class="p-msg" id="aMsg" role="alert"></p>
           <button class="btn btn-ink" type="submit">${t(inv.reset ? "resetBtn" : "create")}</button>
         </form>
@@ -250,7 +254,7 @@
       <article class="p-card">
         <p class="p-kick">${esc(e.program === "private" ? "" : (p.lang === "ja" ? (lang === "en" ? "Japanese" : "Japonés") : (lang === "en" ? "Spanish" : "Español")) + " " + p.level)}</p>
         <h3>${esc(e.program === "private" ? t("privN", e.private_n) : p.name)}</h3>
-        ${price ? `<p class="p-price">${price + extra} €<span class="muted">${t("perMonth")}</span></p>` : ""}
+        ${price ? `<p class="p-price">${lang === "en" ? "€" + (price + extra) : (price + extra) + " €"}<span class="muted">${t("perMonth")}</span></p>` : ""}
         ${e.program !== "private" && e.private_n ? `<p>${esc(t("privAddon", e.private_n))}</p>` : ""}
         ${inc.length ? `<ul class="p-inc">${inc.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : ""}
         ${e.program !== "private" ? `
@@ -478,7 +482,7 @@
     return `
       <section class="p-sec p-first">
         <h2 class="p-h2">${t("next")}</h2>
-        ${hasSlots ? `<p class="small muted">${t("yourTime")} (${esc(Intl.DateTimeFormat().resolvedOptions().timeZone || "")})</p>
+        ${hasSlots ? `<p class="small muted">${t("yourTime")} (${esc(MP.tzCity(Intl.DateTimeFormat().resolvedOptions().timeZone, lang))})</p>
         <ul class="p-evs">${up.map((x) => evRow(x)).join("")}</ul>` : `<p class="muted">${t("noNext")}</p>`}
         ${data.googleInvites && hasSlots ? `<p class="small muted p-subcal">${esc(t("invites", me.email))}</p>` : ""}
         ${calUrl && hasSlots && !data.googleInvites ? `
@@ -800,6 +804,20 @@
 
   /* ---- Chat ---- */
   let chatOn = false, chatLast = 0, chatMsgs = [], chatTimer = null, chatSeenByTeacher = 0, chatReady = false;
+  // Al cambiar de idioma, el panel del chat (que no se vuelve a crear) también cambia
+  function chatLabels() {
+    const p = document.getElementById("chatPanel");
+    if (!p) return;
+    const i = document.getElementById("chatInput"), att = p.querySelector(".chat-att");
+    p.setAttribute("aria-label", t("chatTitle"));
+    document.getElementById("chatTitle").textContent = t("chatTitle");
+    p.querySelector(".chat-who small").textContent = t("chatSub");
+    document.getElementById("chatClose").setAttribute("aria-label", t("chatClose"));
+    p.querySelector(".chat-send").setAttribute("aria-label", t("chatSend"));
+    att.title = t("attach"); att.setAttribute("aria-label", t("attach"));
+    i.placeholder = t("chatPh"); i.setAttribute("aria-label", t("chatPh"));
+    renderChat();
+  }
   function initChat() {
     if (chatReady || !me || me.role !== "student") return;
     chatReady = true;

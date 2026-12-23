@@ -1,11 +1,11 @@
 /* Shippori Mincho en japonés: solo los caracteres que usa la web (recortados de la fuente original, licencia OFL en /fonts).
    Si se añade texto japonés nuevo, hay que volver a generar estos archivos: ver README → Fuentes. */
-@font-face{font-family:"Shippori Mincho";font-style:normal;font-weight:500;font-display:swap;src:url(/fonts/shippori-ja-500.woff2) format("woff2");unicode-range:U+3042,U+306A,U+307F,U+4E00,U+4E09,U+4E8C,U+4E94,U+4F1A,U+5357,U+56DB,U+9053}
-@font-face{font-family:"Shippori Mincho";font-style:normal;font-weight:600;font-display:swap;src:url(/fonts/shippori-ja-600.woff2) format("woff2");unicode-range:U+3042,U+306A,U+307F,U+4E00,U+4E09,U+4E8C,U+4E94,U+4F1A,U+5357,U+56DB,U+9053}
-@font-face{font-family:"Shippori Mincho";font-style:normal;font-weight:700;font-display:swap;src:url(/fonts/shippori-ja-700.woff2) format("woff2");unicode-range:U+3042,U+306A,U+307F,U+4E00,U+4E09,U+4E8C,U+4E94,U+4F1A,U+5357,U+56DB,U+9053}
+@font-face{font-family:"Shippori Mincho";font-style:normal;font-weight:500;font-display:fallback;src:url(/fonts/shippori-ja-500.woff2) format("woff2");unicode-range:U+3042,U+306A,U+307F,U+4E00,U+4E09,U+4E8C,U+4E94,U+4F1A,U+5357,U+56DB,U+9053}
+@font-face{font-family:"Shippori Mincho";font-style:normal;font-weight:600;font-display:fallback;src:url(/fonts/shippori-ja-600.woff2) format("woff2");unicode-range:U+3042,U+306A,U+307F,U+4E00,U+4E09,U+4E8C,U+4E94,U+4F1A,U+5357,U+56DB,U+9053}
+@font-face{font-family:"Shippori Mincho";font-style:normal;font-weight:700;font-display:fallback;src:url(/fonts/shippori-ja-700.woff2) format("woff2");unicode-range:U+3042,U+306A,U+307F,U+4E00,U+4E09,U+4E8C,U+4E94,U+4F1A,U+5357,U+56DB,U+9053}
 /* Yuji Syuku: solo los tres caracteres que se usan (南, み, な), recortados de la fuente original (licencia OFL en /fonts) */
-@font-face{font-family:"Yuji Syuku";font-style:normal;font-weight:400;font-display:swap;src:url(/fonts/yuji-syuku-a.woff2) format("woff2");unicode-range:U+5357}
-@font-face{font-family:"Yuji Syuku";font-style:normal;font-weight:400;font-display:swap;src:url(/fonts/yuji-syuku-b.woff2) format("woff2");unicode-range:U+306A,U+307F}
+@font-face{font-family:"Yuji Syuku";font-style:normal;font-weight:400;font-display:fallback;src:url(/fonts/yuji-syuku-a.woff2) format("woff2");unicode-range:U+5357}
+@font-face{font-family:"Yuji Syuku";font-style:normal;font-weight:400;font-display:fallback;src:url(/fonts/yuji-syuku-b.woff2) format("woff2");unicode-range:U+306A,U+307F}
 :root{
   --ink:#1c1b19; --paper:#f1ede5; --paper-2:#e6dfd2; --surface:#f8f6f1;
   --line:#cdc4b4; --mute:#625e56; --accent:#3e5563; --accent-soft:#dde3e3;

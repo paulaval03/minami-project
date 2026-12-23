@@ -22,12 +22,22 @@ import "../styles/global.css";
 <body>
 <main class="wrap" style="padding-block:clamp(4rem,12vw,9rem)">
   <p class="kicker">404</p>
-  <h1 style="font-size:clamp(2.2rem,5vw,3.6rem)">Esta página no existe.</h1>
-  <p class="lead">This page doesn't exist.</p>
+  <h1 id="nf1" style="font-size:clamp(2.2rem,5vw,3.6rem)">Esta página no existe.</h1>
+  <p class="lead" id="nf2" lang="en">This page doesn't exist.</p>
   <div class="btn-row">
     <a class="btn btn-ink" href="/es/">Ir al inicio</a>
     <a class="btn" href="/en/">Go to home</a>
   </div>
 </main>
+<script is:inline>
+  // En las direcciones en inglés, el inglés va primero
+  if (location.pathname.indexOf("/en/") === 0) {
+    document.documentElement.lang = "en"; document.title = "Page not found | MINAMI PROJECT";
+    var a = document.getElementById("nf1"), b = document.getElementById("nf2"), x = a.textContent;
+    a.textContent = b.textContent; b.textContent = x; b.lang = "es";
+    var r = document.querySelector(".btn-row"); r.insertBefore(r.children[1], r.children[0]);
+    r.children[0].className = "btn btn-ink"; r.children[1].className = "btn";
+  }
+</script>
 </body>
 </html>

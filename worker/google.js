@@ -137,9 +137,9 @@ async function describeSource(env, src, ref, origin, titleFor) {
   if (src === "g") {
     const g = await env.DB.prepare(`SELECT * FROM groups_ WHERE id = ?`).bind(ref).first();
     if (!g || !g.active) return null;
-    const { results } = await env.DB.prepare(`SELECT DISTINCT u.email FROM users u JOIN enrollments e ON e.user_id = u.id WHERE e.group_id = ? AND u.active = 1 ORDER BY u.email`).bind(ref).all();
+    const { results } = await env.DB.prepare(`SELECT DISTINCT u.email, u.lang FROM users u JOIN enrollments e ON e.user_id = u.id WHERE e.group_id = ? AND u.active = 1 ORDER BY u.email`).bind(ref).all();
     return { slots: parseSlots(g.slots), start: g.start_date || null, end: g.end_date || null, meet: g.meet_url || "",
-      title: titleFor({ kind: "group", group: g, program: g.program }), attendees: results.map((r) => r.email), row: g };
+      title: titleFor({ kind: "group", group: g, program: g.program, langs: results.map((r) => (r.lang === "en" ? "en" : "es")) }), attendees: results.map((r) => r.email), row: g };
   }
   const e = await env.DB.prepare(`SELECT e.*, u.email, u.name AS u_name, u.learner, u.lang, u.active AS u_active FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.id = ?`).bind(ref).first();
   if (!e || !e.private_n || !e.u_active) return null;

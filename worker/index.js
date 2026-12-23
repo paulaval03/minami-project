@@ -469,7 +469,9 @@ async function calendarFeed(env, url, token) {
   return new Response(buildIcs(name, events), { headers: { "content-type": "text/calendar; charset=utf-8", "cache-control": "no-store", "content-disposition": "inline; filename=minami.ics" } });
 }
 /* Una fecha y hora de clase (en hora de España) contada en la zona horaria del alumno, si es otra */
-const tzCity = (tz) => (tz.split("/").pop() || tz).replace(/_/g, " ");
+// Nombre de la ciudad de la zona horaria; en español, las más habituales
+const CITY_ES = { Madrid: "Madrid", London: "Londres", Paris: "París", Berlin: "Berlín", Rome: "Roma", Brussels: "Bruselas", Lisbon: "Lisboa", Dublin: "Dublín", Zurich: "Zúrich", Vienna: "Viena", Warsaw: "Varsovia", Prague: "Praga", Athens: "Atenas", Stockholm: "Estocolmo", Copenhagen: "Copenhague", Moscow: "Moscú", Istanbul: "Estambul", Amsterdam: "Ámsterdam", Tokyo: "Tokio", Seoul: "Seúl", Shanghai: "Shanghái", Hong_Kong: "Hong Kong", Singapore: "Singapur", Dubai: "Dubái", Amman: "Amán", Cairo: "El Cairo", Kolkata: "Calcuta", Calcutta: "Calcuta", Sydney: "Sídney", New_York: "Nueva York", Los_Angeles: "Los Ángeles", Mexico_City: "Ciudad de México", Sao_Paulo: "São Paulo", Bogota: "Bogotá", Havana: "La Habana", Canary: "Canarias" };
+const tzCity = (tz, lang) => { const c = tz.split("/").pop() || tz; return (lang !== "en" && CITY_ES[c]) || c.replace(/_/g, " "); };
 function tzWhen(local, lang, tz) {
   const en = lang === "en", L = en ? "en-GB" : "es-ES";
   if (!tz || tz === "Europe/Madrid") {
@@ -478,7 +480,7 @@ function tzWhen(local, lang, tz) {
   const ms = madridToUtc(local);
   const day = new Date(ms).toLocaleDateString(L, { weekday: "long", day: "numeric", month: "long", timeZone: tz });
   const hm = new Date(ms).toLocaleTimeString(L, { hour: "2-digit", minute: "2-digit", timeZone: tz });
-  return en ? `${day} at ${hm} your time (${tzCity(tz)}), ${local.slice(11)} in Spain` : `${day} a las ${hm} en tu hora (${tzCity(tz)}), ${local.slice(11)} en España`;
+  return en ? `${day} at ${hm} your time (${tzCity(tz, lang)}), ${local.slice(11)} in Spain` : `${day} a las ${hm} en tu hora (${tzCity(tz, lang)}), ${local.slice(11)} en España`;
 }
 /* Un horario semanal (días y horas de España) contado en la zona horaria del alumno */
 function tzSlots(slots, lang, tz) {
@@ -489,7 +491,7 @@ function tzSlots(slots, lang, tz) {
     let day = today; for (let i = 0; i < 7 && (new Date(day + "T00:00:00Z").getUTCDay() || 7) !== x.d; i++) day = isoDay(Date.parse(day) + 864e5);
     const ms = madridToUtc(`${day}T${x.t}`);
     return new Date(ms).toLocaleString(L, { weekday: "long", hour: "2-digit", minute: "2-digit", timeZone: tz });
-  }).join(en ? " and " : " y ") + (en ? ` your time (${tzCity(tz)})` : ` en tu hora (${tzCity(tz)})`);
+  }).join(en ? " and " : " y ") + (en ? ` your time (${tzCity(tz, lang)})` : ` en tu hora (${tzCity(tz, lang)})`);
 }
 const fmtWhen = (local, lang, tz) => tzWhen(local, lang, tz);
 MAIL.session = (lang, name, status, orig, moved, tz) => {
@@ -761,7 +763,10 @@ const gTitle = (x) => {
   const first = (x.who || "").split(" ")[0];
   if (x.kind === "private") return `MINAMI · ${x.lang === "en" ? "Private class" : "Clase privada"} · ${first}`;
   const p = PROGRAMS.find((q) => q.id === x.program) || {};
-  return `MINAMI · ${p.lang === "ja" ? "Japonés" : "Español"} ${p.level || ""}`.trim();
+  // Un grupo comparte un solo evento: en el idioma de sus alumnos, o en los dos si hay de ambos
+  const ls = new Set(x.langs?.length ? x.langs : ["es"]);
+  const name = [ls.has("es") ? langName(p, "es") : "", ls.has("en") ? langName(p, "en") : ""].filter(Boolean).join(" / ");
+  return `MINAMI · ${name} ${p.level || ""}`.trim();
 };
 function gsync(ctx, env, url, sources) {
   const list = sources.filter((x) => x && x.ref);

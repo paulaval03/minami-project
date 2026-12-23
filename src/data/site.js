@@ -41,7 +41,7 @@ export const CONFIG = {
   // Estadísticas de visitas de Cloudflare (sin cookies). Pega aquí el token del sitio:
   // Cloudflare → Analytics & Logs → Web Analytics → tu sitio → Manage site → JS snippet → el valor de "token".
   // Vacío = desactivado. Solo se carga en la web pública, no en el área de alumnos ni en el panel.
-  cfAnalytics: "",
+  cfAnalytics: "4371fdda56514d20813b4e9517bac0e8",
 
   /* IDs de precio de Stripe (Catálogo de productos → producto → precio).
      Sirven para que, si se cambia una suscripción en Stripe, el panel se actualice solo.
