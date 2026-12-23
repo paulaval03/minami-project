@@ -312,6 +312,11 @@ export async function createBookingEvent(env, { start, minutes, email, title, or
     conferenceData: { createRequest: { requestId: id, conferenceSolutionKey: { type: "hangoutsMeet" } } }, reminders: { useDefault: true }
   }) });
 }
+// Cambia un evento ya creado sin tocar su enlace de Meet
+export async function updateBookingEvent(env, eventId, { start, minutes, title, description }) {
+  return gfetch(env, `/${eventId}?sendUpdates=all`, { method: "PATCH", body: JSON.stringify({ summary: title, description,
+    start: { dateTime: `${start}:00`, timeZone: TZ }, end: { dateTime: `${start.slice(0, 10)}T${addMinutes(start.slice(11), minutes)}:00`, timeZone: TZ } }) });
+}
 export async function deleteBookingEvent(env, eventId) {
   if (!(await getS(env, "google_token"))) return;
   await gfetch(env, `/${eventId}?sendUpdates=all`, { method: "DELETE" });
@@ -326,7 +331,7 @@ export async function pollGoogleChanges(env) {
   const bySeries = new Map(series.map((r) => [r.event_id, r]));
   // Todas las tutorías de una vez: preguntar por cada evento del calendario agotaría el límite de consultas
   const byBooking = new Map((await env.DB.prepare(`SELECT * FROM bookings WHERE status = 'booked' AND gcal_id IS NOT NULL`).all()).results.map((b) => [b.gcal_id, b]));
-  const byMc = new Map((await env.DB.prepare(`SELECT date, gcal_id FROM mc_events WHERE status = 'on' AND gcal_id IS NOT NULL`).all()).results.map((x) => [x.gcal_id, x.date]));
+  const byMc = new Map((await env.DB.prepare(`SELECT e.*, (SELECT COUNT(*) FROM mc_signups s WHERE s.date = e.date) AS n FROM mc_events e WHERE status = 'on' AND gcal_id IS NOT NULL`).all()).results.map((x) => [x.gcal_id, x]));
   let pageToken = "", pages = 0, changes = 0;
   do {
     const q = new URLSearchParams({ updatedMin: new Date(since - 120e3).toISOString(), showDeleted: "true", singleEvents: "false", maxResults: "250" });
@@ -352,7 +357,17 @@ export async function pollGoogleChanges(env) {
         continue;
       }
       // Una masterclass borrada en Google: se cancela también en la web (el cron avisa a los apuntados)
-      if (byMc.has(it.id) && it.status === "cancelled") { await env.DB.prepare(`UPDATE mc_events SET status = 'cancelled' WHERE date = ?`).bind(byMc.get(it.id)).run(); changes++; continue; }
+      const mc = byMc.get(it.id);
+      if (mc) {
+        const st = toLocal(it.start);
+        if (it.status === "cancelled") { await env.DB.prepare(`UPDATE mc_events SET status = 'cancelled' WHERE date = ?`).bind(mc.date).run(); changes++; }
+        // Movida en Google. Si el panel aún no ha pasado allí su último cambio, manda el panel
+        else if (st && st !== mc.start && (!mc.g_sig || mc.g_sig.startsWith(mc.start + "|"))) {
+          await env.DB.prepare(`UPDATE mc_events SET start = ?, custom = 1, g_sig = CASE WHEN g_sig IS NULL THEN NULL ELSE ? || substr(g_sig, 17) END, moved_from = COALESCE(moved_from, ?) WHERE date = ?`).bind(st, st, mc.n ? mc.start : null, mc.date).run();
+          changes++;
+        }
+        continue;
+      }
       // Una tutoría borrada o movida en Google
       const bk = byBooking.get(it.id);
       if (bk) {

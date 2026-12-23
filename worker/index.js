@@ -1,6 +1,6 @@
 import { CONFIG, PROGRAMS, MASTERCLASS, MC_SCHEDULE, mcSessions, pageUrl } from "../src/data/site.js";
 import { parseSlots, slotsText, expand, buildIcs, todayMadrid, capPerMonth, madridToUtc, madridLocal } from "./calendar.js";
-import { GOOGLE_SCHEMA, googleConfigured, googleStatus, googleStatusFrom, googleConnectUrl, googleCallback, googleDisconnect, syncSource, syncSessionChange, allSources, recordError, onGoogleError, createBookingEvent, deleteBookingEvent, pollGoogleChanges } from "./google.js";
+import { GOOGLE_SCHEMA, googleConfigured, googleStatus, googleStatusFrom, googleConnectUrl, googleCallback, googleDisconnect, syncSource, syncSessionChange, allSources, recordError, onGoogleError, createBookingEvent, updateBookingEvent, deleteBookingEvent, pollGoogleChanges } from "./google.js";
 /* MINAMI PROJECT — Worker del área de alumnos.
    Sirve la web estática (env.ASSETS) y la API del portal en /api/*.
    Datos: D1 (env.DB). Archivos: Workers KV (env.FILES). */
@@ -70,10 +70,11 @@ const COLUMNS = {
   users: { learner: "TEXT", consent_at: "INTEGER", stripe_customer: "TEXT", cal_token: "TEXT", availability: "TEXT", tz: "TEXT" },
   enrollments: { current_unit: "INTEGER", stripe_sub: "TEXT", private_slots: "TEXT", private_start: "TEXT", ends_at: "INTEGER", discount_c: "INTEGER NOT NULL DEFAULT 0" },
   groups_: { slots: "TEXT", end_date: "TEXT", listed: "INTEGER NOT NULL DEFAULT 1" },
+  mc_events: { custom: "INTEGER NOT NULL DEFAULT 0", extra: "INTEGER NOT NULL DEFAULT 0", minutes: "INTEGER", seats: "INTEGER", topic: "TEXT", g_sig: "TEXT", moved_from: "TEXT" },
   messages: { file_key: "TEXT", file_name: "TEXT", file_mime: "TEXT", file_size: "INTEGER" }
 };
 // Súbelo cada vez que cambie SCHEMA o COLUMNS: así la comprobación completa solo se hace una vez por versión
-const SCHEMA_V = "2026-12-23d";
+const SCHEMA_V = "2026-12-23e";
 let schemaReady = false;
 /* Cada petición hace su propia comprobación. No se puede compartir la promesa entre peticiones: en Cloudflare, si la que
    la empezó termina antes, las demás se quedan esperando y fallan. Varias a la vez no molestan: migrate() se puede repetir. */
@@ -373,11 +374,9 @@ async function loadSessions(env, userId, from, to) {
   }
   // Masterclass: ocupan la hora de la profesora (en el calendario del panel y para no ofrecer esa hora a otros)
   if (!userId) {
-    const ev = new Map((await env.DB.prepare(`SELECT date, status, meet FROM mc_events WHERE date >= ? AND date <= ?`).bind(from, to).all()).results.map((r) => [r.date, r]));
-    for (const m of mcSessions(from, to)) {
-      const e = ev.get(m.date);
-      out.push({ uid: `m${m.date}`, src: "m", ref: 0, orig: m.start, local: m.start, minutes: m.minutes, status: e?.status === "cancelled" ? "cancelled" : "scheduled",
-        startMs: madridToUtc(m.start), kind: "masterclass", program: null, meet: e?.meet || "", mc: m.mc, date: m.date });
+    for (const m of await mcAll(env, from, to)) {
+      out.push({ uid: `m${m.date}`, src: "m", ref: 0, orig: m.start, local: m.start, minutes: m.minutes, status: "scheduled",
+        startMs: m.startMs, kind: "masterclass", program: null, meet: m.ev?.meet || "", mcs: m, date: m.date });
     }
   }
   return out.sort((a, b) => a.startMs - b.startMs);
@@ -460,7 +459,7 @@ async function loadHistory(env, userId, sinceMs) {
 }
 function sessionTitle(x, lang, forTeacher, learner) {
   const en = lang === "en";
-  if (x.kind === "masterclass") return `Masterclass · ${mcTopic(x.mc).scope}`;
+  if (x.kind === "masterclass") return `Masterclass · ${x.mcs.t.scope}`;
   if (x.kind === "tutoring") return forTeacher ? `Tutoría · ${x.who}` : (learner ? learner + " · " : "") + (en ? "One-to-one tutorial" : "Tutoría individual");
   if (forTeacher) return x.kind === "group" ? `${x.group.name} (grupo)` : `Privada · ${x.who}`;
   const p = PROGRAMS.find((q) => q.id === x.program) || {};
@@ -627,56 +626,83 @@ async function sendReminders(env, origin) {
 /* ---------- Masterclass gratuitas ---------- */
 const validTz = (z) => { if (typeof z !== "string" || !z || z.length > 63) return null; try { new Intl.DateTimeFormat("en", { timeZone: z }); return z; } catch { return null; } };
 const mcTopic = (id) => MASTERCLASS.find((m) => m.id === id) || { scope: "", title: { es: "", en: "" }, take: { es: "", en: "" }, taught: { es: "", en: "" } };
-const MC_DAYS = 45, MC_CLOSE = 30 * 60e3; // se enseñan los próximos 45 días; se cierra media hora antes
-async function mcUpcoming(env) {
-  const today = todayMadrid(), to = isoDay(Date.parse(today) + MC_DAYS * 864e5);
-  const [ev, n] = await env.DB.batch([
-    env.DB.prepare(`SELECT * FROM mc_events WHERE date >= ?`).bind(today),
-    env.DB.prepare(`SELECT date, COUNT(*) AS n FROM mc_signups WHERE date >= ? GROUP BY date`).bind(today)
+const MC_DAYS = 45, MC_CLOSE = 30 * 60e3; // las automáticas se publican con 45 días de antelación; se cierra media hora antes
+/* Todas las masterclass que empiezan entre dos días: las automáticas de MC_SCHEDULE y las que se añaden o cambian en el
+   panel. `date` es el identificador: el día previsto en las automáticas y "x…" en las añadidas. Con custom = 1 manda la
+   fila de la base; las canceladas no salen. */
+async function mcAll(env, from, to) {
+  const [ev, n, st] = await env.DB.batch([
+    env.DB.prepare(`SELECT * FROM mc_events`),
+    env.DB.prepare(`SELECT date, COUNT(*) AS n FROM mc_signups GROUP BY date`),
+    env.DB.prepare(`SELECT value FROM settings WHERE key = 'mc_until'`)
   ]);
-  const E = new Map(ev.results.map((r) => [r.date, r])), N = new Map(n.results.map((r) => [r.date, r.n]));
-  return mcSessions(today, to).map((s) => ({ ...s, startMs: madridToUtc(s.start), ev: E.get(s.date) || null, left: Math.max(0, MC_SCHEDULE.seats - (N.get(s.date) || 0)) }))
-    .filter((s) => s.startMs - Date.now() > MC_CLOSE && s.ev?.status !== "cancelled");
+  const E = new Map(ev.results.map((r) => [r.date, r])), N = new Map(n.results.map((r) => [r.date, r.n])), until = st.results[0]?.value;
+  const list = mcSessions(from, until && until < to ? until : to).filter((s) => !E.get(s.date)?.custom).concat(ev.results.filter((e) => e.custom).map((e) => {
+    const base = e.extra ? null : mcSessions(e.date, e.date)[0];
+    return { date: e.date, start: e.start, minutes: e.minutes || base?.minutes || MC_SCHEDULE.minutes, mc: base?.mc };
+  }));
+  return list.map((s) => {
+    const e = E.get(s.date) || null, seats = e?.seats || MC_SCHEDULE.seats, count = N.get(s.date) || 0;
+    let own = null;
+    if (e?.topic) { try { own = e.topic.startsWith("{") ? JSON.parse(e.topic) : null; } catch {} if (!own) s = { ...s, mc: e.topic }; }
+    return { ...s, ...(own ? { mc: null } : {}), own, t: own || mcTopic(s.mc), startMs: madridToUtc(s.start), ev: e, seats, n: count, left: Math.max(0, seats - count) };
+  }).filter((s) => s.ev?.status !== "cancelled" && s.start.slice(0, 10) >= from && s.start.slice(0, 10) <= to).sort((a, b) => a.startMs - b.startMs);
 }
-// Crea en Google Calendar los eventos de las próximas masterclass, con su Meet. Lo llama el cron
+// Las que se ofrecen en la web: las añadidas o cambiadas a mano salen aunque falte más de mes y medio
+async function mcUpcoming(env) {
+  const today = todayMadrid(), auto = isoDay(Date.parse(today) + MC_DAYS * 864e5);
+  return (await mcAll(env, today, isoDay(Date.parse(today) + 365 * 864e5))).filter((s) => (s.ev?.custom || s.start.slice(0, 10) <= auto) && s.startMs - Date.now() > MC_CLOSE);
+}
+// Deja el evento de Google (con su Meet) igual que en el panel: lo crea si falta y lo cambia si no coincide
+async function mcSync(env, s, origin) {
+  const title = `MINAMI · Masterclass · ${s.t.scope}`, sig = `${s.start}|${s.minutes}|${s.t.title.es}`;
+  if (s.ev?.gcal_id && (s.ev.g_sig ? s.ev.g_sig === sig : s.ev.start === s.start && !s.ev.custom)) return false;
+  const d = { start: s.start, minutes: s.minutes, title, origin, description: `${s.t.title.es}\nApuntados: ${origin.replace(/^https?:\/\//, "")}/portal/admin (Calendario)` };
+  let ev = s.ev?.gcal_id ? await updateBookingEvent(env, s.ev.gcal_id, d) : null;
+  if (!ev || ev.gone) ev = await createBookingEvent(env, d);
+  if (!ev.id) throw new Error("masterclass_event");
+  await env.DB.prepare(`INSERT INTO mc_events (date, start, gcal_id, meet, g_sig) VALUES (?, ?, ?, ?, ?) ON CONFLICT(date) DO UPDATE SET start = CASE WHEN custom = 1 THEN start ELSE excluded.start END,
+    gcal_id = excluded.gcal_id, meet = CASE WHEN excluded.meet <> '' THEN excluded.meet ELSE meet END, g_sig = excluded.g_sig`).bind(s.date, s.start, ev.id, ev.hangoutLink || "", sig).run();
+  return true;
+}
 async function mcPrepare(env, origin) {
   if (!(await googleStatus(env)).connected) return;
   let made = 0;
-  for (const s of await mcUpcoming(env)) {
-    if (s.ev?.gcal_id && s.ev.start === s.start) continue;
-    if (made++ >= 6) return; // pocas por vez
-    if (s.ev?.gcal_id) await deleteBookingEvent(env, s.ev.gcal_id); // ha cambiado la hora en site.js
-    const t = mcTopic(s.mc);
-    const ev = await createBookingEvent(env, { start: s.start, minutes: s.minutes, title: `MINAMI · Masterclass · ${t.scope}`, origin, description: `${t.title.es}\nApuntados: ${origin.replace(/^https?:\/\//, "")}/portal/admin (Calendario)` });
-    if (!ev.id) throw new Error("masterclass_event");
-    await env.DB.prepare(`INSERT INTO mc_events (date, start, gcal_id, meet) VALUES (?, ?, ?, ?) ON CONFLICT(date) DO UPDATE SET start = excluded.start, gcal_id = excluded.gcal_id, meet = excluded.meet`).bind(s.date, s.start, ev.id, ev.hangoutLink || "").run();
-  }
+  for (const s of await mcUpcoming(env)) if (await mcSync(env, s, origin) && ++made >= 6) return; // pocas por vez
 }
 const mcButton = (origin, lang) => ({ label: lang === "en" ? "See classes and prices" : "Ver clases y precios", url: origin + pageUrl("programas", lang) });
 function mcMail(kind, u, s, meet) {
-  const en = u.lang === "en", L = en ? "en" : "es", t = mcTopic(s.mc), when = tzWhen(s.start, u.lang, u.tz), name = u.name.split(" ")[0];
+  const en = u.lang === "en", L = en ? "en" : "es", t = s.t, when = tzWhen(s.start, u.lang, u.tz), name = u.name.split(" ")[0];
   const hi = en ? `Hi ${name},` : `Hola, ${name}:`;
-  if (kind === "cancelled") return { subject: en ? "Masterclass cancelled" : "Masterclass cancelada", lines: [hi, en ? `I'm sorry, I have to cancel the masterclass on ${when}.` : `Lo siento, tengo que cancelar la masterclass del ${when}.`, en ? "There are four a month, so you can pick another date on the website." : "Hay cuatro al mes, así que puedes elegir otra fecha en la web."] };
+  if (kind === "cancelled") return { subject: en ? "Masterclass cancelled" : "Masterclass cancelada", lines: [hi, en ? `I'm sorry, I have to cancel the masterclass on ${when}.` : `Lo siento, tengo que cancelar la masterclass del ${when}.`, en ? "You can pick another date on the website." : "Puedes elegir otra fecha en la web."] };
   const link = meet ? `Google Meet: ${meet}` : (en ? "I'll send you the Google Meet link the day before." : "Te envío el enlace de Google Meet el día antes.");
   if (kind === "reminder") return { subject: en ? "Reminder: your free masterclass" : "Recordatorio: tu masterclass gratuita", lines: [hi, en ? `Your masterclass “${t.title.en}” is on ${when}.` : `Tu masterclass «${t.title.es}» es el ${when}.`, meet ? link : (en ? "Reply to this email and I'll send you the link." : "Responde a este email y te mando el enlace."), en ? "If you can't come, just reply so someone else can have your place." : "Si no puedes venir, respóndeme y dejo tu plaza a otra persona."] };
-  return { subject: en ? "Your place in the free masterclass" : "Tu plaza en la masterclass gratuita", lines: [hi, en ? `Your place is saved: “${t.title.en}”, ${when}.` : `Tienes la plaza guardada: «${t.title.es}», el ${when}.`, t.take[L], link, en ? "It lasts 60 minutes. You only need a pen and paper." : "Dura 60 minutos. Solo necesitas papel y boli.", en ? "If you can't come, just reply so someone else can have your place." : "Si no puedes venir, respóndeme y dejo tu plaza a otra persona."] };
+  if (kind === "changed") return { subject: en ? "Your masterclass has changed" : "Tu masterclass ha cambiado", lines: [hi, en ? `The masterclass you signed up for has changed. This is the new one: “${t.title.en}”, ${when}.` : `La masterclass a la que te apuntaste ha cambiado. Queda así: «${t.title.es}», el ${when}.`,
+    `${en ? "Before, it was on" : "Antes era el"} ${tzWhen(s.was, u.lang, u.tz)}.`, link, en ? "Your place is still saved. If you can't make it now, just reply." : "Tu plaza sigue guardada. Si ahora no te viene bien, respóndeme."] };
+  return { subject: en ? "Your place in the free masterclass" : "Tu plaza en la masterclass gratuita", lines: [hi, en ? `Your place is saved: “${t.title.en}”, ${when}.` : `Tienes la plaza guardada: «${t.title.es}», el ${when}.`, ...(t.take[L] ? [t.take[L]] : []), link, en ? `It lasts ${s.minutes} minutes. You only need a pen and paper.` : `Dura ${s.minutes} minutos. Solo necesitas papel y boli.`, en ? "If you can't come, just reply so someone else can have your place." : "Si no puedes venir, respóndeme y dejo tu plaza a otra persona."] };
 }
 // Avisos de cancelación pendientes y recordatorio del día antes. Lo llama el cron, y el panel al cancelar
 async function mcNotices(env, origin) {
   if (!mailEnabled(env)) return;
-  const { results: off } = await env.DB.prepare(`SELECT * FROM mc_events WHERE status = 'cancelled' AND notified = 0 AND date >= ?`).bind(todayMadrid()).all();
+  const { results: off } = await env.DB.prepare(`SELECT * FROM mc_events WHERE status = 'cancelled' AND notified = 0 AND start >= ?`).bind(todayMadrid()).all();
   for (const e of off) {
     const c = await env.DB.prepare(`UPDATE mc_events SET notified = 1 WHERE date = ? AND notified = 0`).bind(e.date).run();
     if (!c.meta.changes) continue;
     const { results: us } = await env.DB.prepare(`SELECT * FROM mc_signups WHERE date = ?`).bind(e.date).all();
-    const s = { start: e.start, mc: mcSessions(e.date, e.date)[0]?.mc };
+    const s = { start: e.start, t: mcTopic() };
     for (const u of us) await sendMail(env, { to: u.email, name: u.name, ...mcMail("cancelled", u, s), button: { label: u.lang === "en" ? "Pick another date" : "Elegir otra fecha", url: origin + pageUrl("masterclass", u.lang) } });
   }
-  const soon = mcSessions(todayMadrid(), isoDay(Date.parse(todayMadrid()) + 2 * 864e5)).map((s) => ({ ...s, startMs: madridToUtc(s.start) }))
-    .filter((s) => s.startMs - Date.now() <= REMIND_H * 3600e3 && s.startMs > Date.now());
-  for (const s of soon) {
-    const e = await env.DB.prepare(`SELECT * FROM mc_events WHERE date = ?`).bind(s.date).first();
-    if (e?.status === "cancelled") continue;
+  // Cambios de hora o de tema hechos en el panel o en Google
+  const all = await mcAll(env, todayMadrid(), isoDay(Date.parse(todayMadrid()) + 365 * 864e5));
+  for (const s of all.filter((x) => x.ev?.moved_from && x.startMs > Date.now())) {
+    const c = await env.DB.prepare(`UPDATE mc_events SET moved_from = NULL WHERE date = ? AND moved_from IS NOT NULL`).bind(s.date).run();
+    if (!c.meta.changes) continue;
+    await env.DB.prepare(`UPDATE mc_signups SET reminded_at = ? WHERE date = ?`).bind(s.startMs - Date.now() <= REMIND_H * 3600e3 ? now() : null, s.date).run();
+    const { results: us } = await env.DB.prepare(`SELECT * FROM mc_signups WHERE date = ?`).bind(s.date).all();
+    for (const u of us) await sendMail(env, { to: u.email, name: u.name, ...mcMail("changed", u, { ...s, was: s.ev.moved_from }, s.ev.meet), button: { label: u.lang === "en" ? "See other dates" : "Ver otras fechas", url: origin + pageUrl("masterclass", u.lang) } });
+  }
+  for (const s of all.filter((x) => x.startMs - Date.now() <= REMIND_H * 3600e3 && x.startMs > Date.now())) {
+    const e = s.ev;
     // A quien se apuntó hace nada ya le ha llegado la confirmación con el enlace
     const { results: us } = await env.DB.prepare(`SELECT * FROM mc_signups WHERE date = ? AND reminded_at IS NULL AND created_at < ?`).bind(s.date, now() - 3 * 3600e3).all();
     if (us.length && !e?.meet) await alertTech(env, "mc_meet", "La próxima masterclass no tiene enlace de Meet", [`Es el ${s.start.replace("T", " a las ")} y hay ${us.length} apuntados. Mira la conexión con Google en Ajustes.`]);
@@ -815,7 +841,8 @@ async function weeklyBusy(env, excludeEnr) {
   g.results.forEach((r) => parseSlots(r.slots).forEach((x) => busy.push(x)));
   e.results.filter((r) => r.id !== excludeEnr).forEach((r) => parseSlots(r.private_slots).forEach((x) => busy.push(x)));
   (await getSettings(env)).tutor_slots.forEach((x) => busy.push(x));
-  busy.push({ d: MC_SCHEDULE.day, t: MC_SCHEDULE.time, m: MC_SCHEDULE.minutes });
+  const until = (await env.DB.prepare(`SELECT value FROM settings WHERE key = 'mc_until'`).first())?.value;
+  if (!until) busy.push({ d: MC_SCHEDULE.day, t: MC_SCHEDULE.time, m: MC_SCHEDULE.minutes });
   return busy;
 }
 async function weeklyFree(env, excludeEnr, minutes) {
@@ -1129,7 +1156,7 @@ async function api(req, env, url, ctx) {
   // si el pago se completa le llega «Nueva matrícula»; si no, a la hora le llega «Reserva sin terminar».
   // Grupos abiertos para la web pública: horario y plazas libres. Sin nombres de grupo ni enlaces de clase.
   if (path === "/api/public/masterclass" && m === "GET") {
-    const list = (await mcUpcoming(env)).slice(0, 4).map((s) => ({ date: s.date, startMs: s.startMs, mc: s.mc, left: s.left }));
+    const list = (await mcUpcoming(env)).slice(0, 12).map((s) => ({ date: s.date, startMs: s.startMs, minutes: s.minutes, mc: s.mc, left: s.left, ...(s.own ? { own: s.own } : {}) }));
     return new Response(JSON.stringify({ sessions: list }), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=30" } });
   }
   if (path === "/api/masterclass" && m === "POST") {
@@ -1144,13 +1171,13 @@ async function api(req, env, url, ctx) {
     if (await env.DB.prepare(`SELECT 1 FROM mc_signups WHERE date = ? AND email = ?`).bind(s.date, email).first()) return json({ ok: true, already: true });
     // La plaza se comprueba dentro de la propia inserción: dos personas a la vez no pueden pasar del máximo
     const r = await env.DB.prepare(`INSERT OR IGNORE INTO mc_signups (date, name, email, lang, tz, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM mc_signups WHERE date = ?) < ?`)
-      .bind(s.date, name, email, lang, tz, now(), s.date, MC_SCHEDULE.seats).run();
+      .bind(s.date, name, email, lang, tz, now(), s.date, s.seats).run();
     if (!r.meta.changes) return err(409, "full");
     const u = { name, email, lang, tz };
     ctx.waitUntil((async () => {
       await sendMail(env, { to: email, name, ...mcMail("saved", u, s, s.ev?.meet), button: mcButton(url.origin, lang) });
       const n = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM mc_signups WHERE date = ?`).bind(s.date).first()).n;
-      await notifyTeacher(env, `Masterclass: se ha apuntado ${name}`, [`${name} (${email}) se ha apuntado a la masterclass del ${s.start.replace("T", " a las ")} (${mcTopic(s.mc).scope}). Van ${n} de ${MC_SCHEDULE.seats}.`, "Ya le ha llegado la confirmación. La lista está en el panel, en Calendario."], url.origin);
+      await notifyTeacher(env, `Masterclass: se ha apuntado ${name}`, [`${name} (${email}) se ha apuntado a la masterclass del ${s.start.replace("T", " a las ")} (${s.t.scope}). Van ${n} de ${s.seats}.`, "Ya le ha llegado la confirmación. La lista está en el panel, en Calendario."], url.origin);
     })());
     return json({ ok: true });
   }
@@ -1833,20 +1860,84 @@ async function api(req, env, url, ctx) {
     const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("from") || "") ? url.searchParams.get("from") : t;
     const to = isoDay(Date.parse(from) + 42 * 864e5);
     const rFrom = isoDay(Date.parse(t) - 7 * 864e5);
-    const [list, tok, recentAll, live, notesR, suR] = await Promise.all([loadSessions(env, null, from, to), calToken(env, user.id), loadHistory(env, null, Date.now() - 7 * 864e5), loadSessions(env, null, isoDay(Date.parse(t) - 864e5), t),
+    const [list, tok, recentAll, live, notesR, suR, mcUp, ownT, mcUntil] = await Promise.all([loadSessions(env, null, from, to), calToken(env, user.id), loadHistory(env, null, Date.now() - 7 * 864e5), loadSessions(env, null, isoDay(Date.parse(t) - 864e5), t),
       env.DB.prepare(`SELECT * FROM class_notes WHERE orig >= ? AND orig <= ?`).bind(from < rFrom ? from : rFrom, to + "T23:59").all(),
-      env.DB.prepare(`SELECT date, name, email, lang, tz FROM mc_signups WHERE date >= ? AND date <= ? ORDER BY id`).bind(from, to).all()]);
+      env.DB.prepare(`SELECT id, date, name, email, lang, tz FROM mc_signups ORDER BY id`).all(), mcUpcoming(env), env.DB.prepare(`SELECT topic FROM mc_events WHERE topic LIKE '{%' ORDER BY start DESC`).all(),
+      env.DB.prepare(`SELECT value FROM settings WHERE key = 'mc_until'`).first()]);
     const notes = new Map(notesR.results.map((n) => [noteKey(n), n]));
+    const mcRow = (s) => ({ id: s.date, start: s.start, startMs: s.startMs, minutes: s.minutes, seats: s.seats, topic: s.own ? "own" : s.mc, title: s.t.title.es, scope: s.t.scope, own: s.own, extra: !!s.ev?.extra, meet: s.ev?.meet || "",
+      people: suR.results.filter((p) => p.date === s.date).map(({ id, name, email, lang, tz }) => ({ id, name, email, lang, tz })) });
+    const owns = new Map();
+    for (const o of ownT.results) { try { const t = JSON.parse(o.topic); if (!owns.has(t.title.es)) owns.set(t.title.es, t); } catch {} }
     const pick = (x) => {
       const n = notes.get(noteKey(x));
       return { src: x.src, ref: x.ref, orig: x.orig, local: x.local, status: x.status, minutes: x.minutes, kind: x.kind, program: x.program, startMs: x.startMs,
-        title: x.title || sessionTitle(x, "es", true), meet: x.meet || "", ...(x.kind === "masterclass" ? { people: suR.results.filter((p) => p.date === x.date).map(({ name, email, lang, tz }) => ({ name, email, lang, tz })), seats: MC_SCHEDULE.seats, topic: mcTopic(x.mc).title.es } : {}),
+        title: x.title || sessionTitle(x, "es", true), meet: x.meet || "", ...(x.kind === "masterclass" ? { mc: mcRow(x.mcs) } : {}),
         note: n ? { summary: n.summary || "", vocab: n.vocab || "", practice: n.practice || "", mailed_at: n.mailed_at } : null };
     };
     // También la clase que está en marcha, para poder ir escribiendo el resumen
     const inClass = live.filter((x) => x.kind !== "masterclass" && x.status !== "cancelled" && x.startMs <= Date.now() && !ended(x, Date.now()));
     const recent = [...inClass.reverse(), ...recentAll].map(pick);
-    return json({ from, to, calendar: calUrl(url.origin, tok), recent, sessions: list.map(pick) });
+    return json({ from, to, calendar: calUrl(url.origin, tok), recent, sessions: list.map(pick),
+      masterclass: { list: mcUp.map(mcRow), topics: MASTERCLASS.map((t) => ({ id: t.id, scope: t.scope, title: t.title.es })), own: [...owns.values()].slice(0, 20), auto: !mcUntil?.value, seats: MC_SCHEDULE.seats, minutes: MC_SCHEDULE.minutes } });
+  }
+  /* Masterclass: añadir, cambiar, eliminar, quitar a alguien y activar o parar las automáticas */
+  if (R[0] === "masterclass") {
+    const key = R[1] ? decodeURIComponent(R[1]) : "";
+    if (key === "auto" && m === "POST") {
+      const b = await body(req);
+      // Al pararlas, las que ya están publicadas se quedan: puede haber gente apuntada
+      if (b.on) await env.DB.prepare(`DELETE FROM settings WHERE key = 'mc_until'`).run();
+      else await env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('mc_until', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(isoDay(Date.parse(todayMadrid()) + MC_DAYS * 864e5)).run();
+      return json({ ok: true });
+    }
+    // Se busca también más allá de lo publicado: en el calendario se ven las automáticas de los meses siguientes
+    const cur = key ? (await mcAll(env, todayMadrid(), isoDay(Date.parse(todayMadrid()) + 730 * 864e5))).find((x) => x.date === key) : null;
+    if (key && !cur) return err(404, "not_found");
+    if (m === "DELETE" && R[2] === "people") {
+      await env.DB.prepare(`DELETE FROM mc_signups WHERE id = ? AND date = ?`).bind(intOrNull(R[3]), key).run();
+      return json({ ok: true });
+    }
+    if (m === "DELETE" && cur) {
+      await env.DB.prepare(`INSERT INTO mc_events (date, start, status) VALUES (?, ?, 'cancelled') ON CONFLICT(date) DO UPDATE SET status = 'cancelled'`).bind(cur.date, cur.start).run();
+      ctx.waitUntil((async () => {
+        if (cur.ev?.gcal_id) { try { await deleteBookingEvent(env, cur.ev.gcal_id); } catch (e) { await recordError(env, e); } }
+        await mcNotices(env, url.origin);
+      })());
+      return json({ ok: true });
+    }
+    if (m === "POST" || (m === "PUT" && cur)) {
+      const b = await body(req), start = str(b.start, 16), minutes = intOrNull(b.minutes), seats = intOrNull(b.seats);
+      if (!/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(start) || isNaN(Date.parse(start + ":00Z")) || new Date(start + ":00Z").toISOString().slice(0, 16) !== start) return err(400, "mc_date");
+      const ms = madridToUtc(start), endMin = Number(start.slice(11, 13)) * 60 + Number(start.slice(14)) + minutes;
+      if (ms - Date.now() <= MC_CLOSE || ms - Date.now() > 365 * 864e5) return err(400, "mc_date");
+      if (!(minutes >= 15 && minutes <= 180) || endMin > 1439) return err(400, "mc_minutes");
+      if (!(seats >= 1 && seats <= 30) || seats < (cur?.n || 0)) return err(400, "mc_seats");
+      let topic = null;
+      if (typeof b.topic === "string") topic = MASTERCLASS.some((t) => t.id === b.topic) ? b.topic : null;
+      else if (b.topic) {
+        const o = b.topic, L = o.lang === "ja" ? "ja" : "es", es = str(o.title?.es, 120), tk = str(o.take?.es, 300);
+        if (es) topic = JSON.stringify({ lang: L, scope: str(o.scope, 20) || (L === "ja" ? "Japonés" : "Español"), title: { es, en: str(o.title?.en, 120) || es }, take: { es: tk, en: str(o.take?.en, 300) || tk }, taught: { es: "", en: "" } });
+      }
+      if (!topic) return err(400, "mc_topic");
+      if (!b.force) {
+        const clash = (await loadSessions(env, null, start.slice(0, 10), start.slice(0, 10))).find((x) => x.status !== "cancelled" && !(cur && x.kind === "masterclass" && x.date === cur.date) && x.startMs < ms + minutes * 6e4 && ms < x.startMs + x.minutes * 6e4);
+        if (clash) return json({ error: "clash", title: clash.title || sessionTitle(clash, "es", true), at: clash.local.slice(11) }, 409);
+      }
+      const date = cur ? cur.date : `x${start.slice(0, 10)}-${crypto.randomUUID().slice(0, 8)}`;
+      const oldTitle = cur?.t.title.es, newTitle = topic.startsWith("{") ? JSON.parse(topic).title.es : mcTopic(topic).title.es;
+      const moved = cur && cur.n && (cur.start !== start || oldTitle !== newTitle) ? cur.start : null;
+      await env.DB.prepare(`INSERT INTO mc_events (date, start, custom, extra, minutes, seats, topic, moved_from) VALUES (?, ?, 1, ?, ?, ?, ?, ?)
+        ON CONFLICT(date) DO UPDATE SET start = excluded.start, custom = 1, minutes = excluded.minutes, seats = excluded.seats, topic = excluded.topic, moved_from = COALESCE(moved_from, excluded.moved_from)`)
+        .bind(date, start, cur ? (cur.ev?.extra || 0) : 1, minutes, seats, topic, moved).run();
+      ctx.waitUntil((async () => {
+        try {
+          if ((await googleStatus(env)).connected) await mcSync(env, (await mcAll(env, start.slice(0, 10), start.slice(0, 10))).find((x) => x.date === date), url.origin);
+        } catch (e) { await recordError(env, e); }
+        await mcNotices(env, url.origin);
+      })());
+      return json({ ok: true, notified: moved ? cur.n : 0 });
+    }
   }
   if (R[0] === "notes" && m === "POST") {
     const b = await body(req);
@@ -1881,17 +1972,6 @@ async function api(req, env, url, ctx) {
       if (!bk) return err(404, "not_found");
       await cancelBooking(env, ctx, url, bk, "teacher");
       if (!bk.gcal_id && mailEnabled(env)) ctx.waitUntil(sendMail(env, { to: bk.email, name: bk.name, ...MAIL.tutoring(bk.lang, firstName(bk), "cancelled", bk.start, "", bk.tz), button: { label: bk.lang === "en" ? "Open student area" : "Abrir el área de alumnos", url: portalUrl(url.origin, bk.lang) } }));
-      return json({ ok: true });
-    }
-    if (b.src === "m") {
-      const s = mcSessions(str(b.orig, 10), str(b.orig, 10))[0];
-      if (!s || b.action !== "cancel") return err(400, "invalid");
-      const old = await env.DB.prepare(`SELECT gcal_id FROM mc_events WHERE date = ?`).bind(s.date).first();
-      await env.DB.prepare(`INSERT INTO mc_events (date, start, status) VALUES (?, ?, 'cancelled') ON CONFLICT(date) DO UPDATE SET status = 'cancelled'`).bind(s.date, s.start).run();
-      ctx.waitUntil((async () => {
-        if (old?.gcal_id) { try { await deleteBookingEvent(env, old.gcal_id); } catch (e) { await recordError(env, e); } }
-        await mcNotices(env, url.origin);
-      })());
       return json({ ok: true });
     }
     const src = b.src === "g" || b.src === "e" ? b.src : null, ref = intOrNull(b.ref), orig = str(b.orig, 16);

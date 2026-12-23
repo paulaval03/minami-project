@@ -107,7 +107,7 @@ export function renderPage(html, lang) {
   root.querySelectorAll("[data-steps]").forEach((el) => el.set_content(steps(lang, el.getAttribute("data-steps") === "long")));
   const fl = root.querySelector("#faqList"); if (fl) fl.set_content(faq(lang));
   // «Probar gratis»: site.js lo cambia por la próxima fecha; esto es lo que se ve hasta entonces
-  root.querySelectorAll("[data-mc-next]").forEach((el) => el.set_content(lang === "es" ? "Masterclass en grupo, los miércoles a las 20:00 (hora de España)" : "Group masterclass, Wednesdays at 20:00 (Spain time)"));
+  root.querySelectorAll("[data-mc-next]").forEach((el) => el.set_content(lang === "es" ? "Masterclass en grupo, en directo" : "Group masterclass, live"));
 
   // Foto de la fundadora: se usa si existe public/img/paula.jpg
   if (existsSync("public" + PHOTO)) {

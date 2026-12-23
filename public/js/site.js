@@ -149,19 +149,26 @@
   }
   function mcDay(x) { return cap(mcWhen(x, "Europe/Madrid", { weekday: "long", day: "numeric", month: "long" })); }
   var mcHour = function (x) { return mcWhen(x, "Europe/Madrid", { hour: "2-digit", minute: "2-digit" }); };
-  var mcInfo = function (id) { return D.mc.filter(function (m) { return m.id === id; })[0] || {}; };
+  var mcInfo = function (x) { // tema de la lista o escrito en el panel
+    var o = x.own, l = ES ? "es" : "en";
+    return o ? { lang: o.lang, scope: o.scope, title: o.title[l], take: o.take[l] } : D.mc.filter(function (m) { return m.id === x.mc; })[0] || {};
+  };
   function drawMc(sel) {
     var box = $("#mcDates"); if (!box) return;
     box.innerHTML = mcList.map(function (x) {
-      var m = mcInfo(x.mc), full = x.left <= 0, loc = mcLocal(x);
-      return '<label class="bk-plan"><input type="radio" name="date" value="' + esc(x.date) + '"' + (full ? " disabled" : x.date === sel ? " checked" : "") + '><span class="mc-day">' + esc(mcDay(x)) + '</span><span class="bk-kick">' + esc(mcHour(x)) + (ES ? " (hora de España)" : " (Spain time)") + (loc ? "<br>" + (ES ? "En tu hora: " : "Your time: ") + "<b>" + esc(loc) + "</b>" : "") + '</span><span class="bk-title">' + esc(m.title) + '</span><span class="bk-desc">' + esc((m.lang === "es" ? (ES ? "Español " : "Spanish ") : (ES ? "Japonés " : "Japanese ")) + m.scope) + '</span><span class="small muted">' +
+      var m = mcInfo(x), full = x.left <= 0, loc = mcLocal(x);
+      return '<label class="bk-plan"><input type="radio" name="date" value="' + esc(x.date) + '"' + (full ? " disabled" : x.date === sel ? " checked" : "") + '><span class="mc-day">' + esc(mcDay(x)) + '</span><span class="bk-kick">' + esc(mcHour(x)) + (ES ? " (hora de España)" : " (Spain time)") + (loc ? "<br>" + (ES ? "En tu hora: " : "Your time: ") + "<b>" + esc(loc) + "</b>" : "") + '</span><span class="bk-title">' + esc(m.title) + '</span><span class="bk-desc">' + esc((m.lang === "es" ? (ES ? "Español " : "Spanish ") : (ES ? "Japonés " : "Japanese ")) + (/^(Español|Japonés)$/.test(m.scope) ? "" : m.scope) + (x.minutes !== 60 ? " · " + x.minutes + " min" : "")) + '</span><span class="small muted">' +
         (full ? (ES ? "Completa" : "Full") : ES ? (x.left === 1 ? "Queda 1 plaza" : "Quedan " + x.left + " plazas") : x.left === 1 ? "1 place left" : x.left + " places left") + "</span></label>";
     }).join("");
   }
   function mcFail() { var b = $("#mcDates"); if (b) b.innerHTML = '<p class="full">' + (ES ? "Ahora mismo no puedo enseñarte las fechas. Recarga la página o escríbeme a " : "I can't show the dates right now. Reload the page or write to me at ") + '<a href="mailto:hola@minami-project.com">hola@minami-project.com</a>.</p>'; }
   function loadMc(sel) {
     return fetch("/api/public/masterclass", sel === undefined ? {} : { cache: "reload" }).then(function (r) { if (!r.ok) throw new Error("mc"); return r.json(); }).then(function (r) {
-      mcList = r.sessions; if (!mcList.length) throw new Error("mc");
+      mcList = r.sessions;
+      if (!mcList.length) {
+        var b = $("#mcDates"); if (b) b.innerHTML = '<p class="full">' + (ES ? "Ahora mismo no hay fechas abiertas. Escríbeme a " : "There are no open dates right now. Write to me at ") + '<a href="mailto:hola@minami-project.com">hola@minami-project.com</a>' + (ES ? " y te aviso de la próxima.</p>" : " and I'll let you know about the next one.</p>");
+        return;
+      }
       var n = mcList.filter(function (x) { return x.left > 0; })[0];
       if (n) $$("[data-mc-next]").forEach(function (el) { el.textContent = ES ? "Próxima: " + mcDay(n).toLowerCase() + ", " + mcHour(n) + " (hora de España)" : "Next: " + mcDay(n) + ", " + mcHour(n) + " (Spain time)"; });
       if (n) $$("[data-mc-date]").forEach(function (el) {
@@ -184,10 +191,10 @@
     fetch("/api/masterclass", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ date: r.value, name: mcForm.name.value.trim(), email: email, lang: D.lang, tz: MY_TZ, website: mcForm.website.value }) })
       .then(function (res) { return res.json().then(function (j) { if (!res.ok) throw new Error(j.error || "send"); }); })
       .then(function () {
-        var m = mcInfo(x.mc), loc = mcLocal(x), z = function (ms) { return new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, ""); };
+        var m = mcInfo(x), loc = mcLocal(x), z = function (ms) { return new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, ""); };
         $("#mcOkTxt").textContent = (ES ? "Nos vemos el " + mcDay(x).toLowerCase() + " a las " + mcHour(x) + " (hora de España)" : "See you on " + mcDay(x) + " at " + mcHour(x) + " (Spain time)") + (loc ? (ES ? ", " + loc + " en tu hora" : ", " + loc + " your time") : "") + ". " +
           (ES ? "Te he enviado los detalles a " + email + ". Si no lo ves, mira en spam." : "I've sent the details to " + email + ". If you can't see it, check your spam folder.");
-        $("#mcCal").href = "https://calendar.google.com/calendar/render?action=TEMPLATE&text=" + encodeURIComponent("MINAMI PROJECT · " + m.title) + "&dates=" + z(x.startMs) + "/" + z(x.startMs + D.mcMinutes * 6e4) + "&details=" + encodeURIComponent(ES ? "El enlace de Google Meet está en el email de confirmación." : "The Google Meet link is in the confirmation email.");
+        $("#mcCal").href = "https://calendar.google.com/calendar/render?action=TEMPLATE&text=" + encodeURIComponent("MINAMI PROJECT · " + m.title) + "&dates=" + z(x.startMs) + "/" + z(x.startMs + x.minutes * 6e4) + "&details=" + encodeURIComponent(ES ? "El enlace de Google Meet está en el email de confirmación." : "The Google Meet link is in the confirmation email.");
         mcForm.hidden = true; var ok = $("#mcOk"); ok.classList.add("show"); ok.setAttribute("tabindex", "-1"); ok.focus();
       }).catch(function (e2) {
         btn.disabled = false;

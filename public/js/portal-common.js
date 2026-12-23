@@ -43,7 +43,7 @@
     const r = await fetch(path, init);
     let data = {};
     try { data = await r.json(); } catch {}
-    if (!r.ok) { const e = new Error(data.error || "http_" + r.status); e.status = r.status; e.code = data.error; throw e; }
+    if (!r.ok) { const e = new Error(data.error || "http_" + r.status); e.status = r.status; e.code = data.error; e.data = data; throw e; }
     return data;
   }
 

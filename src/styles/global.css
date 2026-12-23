@@ -932,3 +932,6 @@ main .wrap>p.small,main .pgroup>p.small,.founder-note p,.faq p{max-width:none}
 .badge[hidden]{display:none}
 .start3 .pr{position:relative}.start3 .pr .badge{position:absolute;left:0;bottom:calc(100% - .55rem);margin:0}
 @media (max-width:860px){.start3 .pr:has(.badge){padding-top:2.4rem}.start3 .pr .badge{bottom:auto;top:.4rem}}
+.p-mcown[hidden]{display:none}.p-mcown{margin:0}.p-two{display:grid;grid-template-columns:1fr 1fr;gap:1rem}.p-mcrow{grid-template-columns:1fr auto}.p-mcauto{margin-top:1.4rem}
+@media (max-width:560px){.p-mcrow{grid-template-columns:1fr}.p-mcrow>.p-nowrap{grid-column:1}}
+.p-mcown:not([hidden]){display:grid}.p-mcnew{margin-top:1.4rem}.p-mcnew .p-form,.p-mcrow .p-form{margin-top:.8rem}#mcBox>.btn-row{margin-top:1.2rem}

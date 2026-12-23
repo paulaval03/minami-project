@@ -24,6 +24,8 @@
   const inviteUrl = (tok, lang) => `${location.origin}/portal/?t=${encodeURIComponent(tok)}&lang=${lang}`;
   const msg = (el, text, ok) => { if (!el) return; el.textContent = text || ""; el.className = "p-msg" + (ok ? " ok-msg" : text ? " err-msg" : ""); };
   const ERR = {
+    mc_date: "Elige un día y una hora a partir de ahora, como mucho a un año vista.", mc_minutes: "La duración va de 15 a 180 minutos y tiene que acabar el mismo día.",
+    mc_seats: "Las plazas van de 1 a 30 y no pueden ser menos que las personas ya apuntadas.", mc_topic: "Elige un tema. Si es nuevo, escribe al menos el título en español.",
     email_exists: "Ya hay una cuenta con ese email.", invalid: "Revisa los campos obligatorios.", invalid_url: "El enlace no es válido (debe empezar por https://).",
     too_many_files: "Como máximo 10 archivos por tarea.", file_too_large: "El archivo pesa más de 20 MB.", empty_file: "El archivo está vacío.", weak_password: "La contraseña debe tener al menos 10 caracteres.",
     bad_key: "La clave de configuración no es correcta.", setup_disabled: "Falta la variable SETUP_KEY en Cloudflare.", bad_credentials: "Email o contraseña incorrectos.",
@@ -391,7 +393,7 @@
   }, 30000);
 
   /* --- Calendario --- */
-  let calFrom = null, moving = null, noting = null;
+  let calFrom = null, moving = null, noting = null, mcEdit = null; // mcEdit: "new" o la masterclass que se está cambiando
   const sessKey = (x) => `${x.src}|${x.ref}|${x.orig}`;
   function noteForm(x) {
     const n = x.note || {};
@@ -417,6 +419,51 @@
         <button type="button" class="btn p-small" data-copy="${esc(u)}">Copiar enlace</button>
       </div>`;
   };
+  const mcButtons = (x) => `<button type="button" class="link p-linkbtn" data-mc-edit="${esc(x.id)}">Cambiar</button> · <button type="button" class="link p-linkbtn" data-mc-del="${esc(x.id)}" data-people="${x.people.length}">Eliminar</button>`;
+  const mcPeople = (x) => `<details class="full p-mc" data-mc-open="${esc(x.id)}"><summary class="small">${x.people.length} de ${x.seats} apuntados</summary><p class="small muted">${esc(x.title)}${x.meet ? ` · <a class="link" href="${esc(safeUrl(x.meet))}" target="_blank" rel="noopener">Meet</a>` : ""}</p>
+            ${x.people.length ? `<ul class="small">${x.people.map((p) => `<li>${esc(p.name)} · <a href="mailto:${esc(p.email)}">${esc(p.email)}</a> · ${p.lang === "en" ? "inglés" : "español"}${p.tz && p.tz !== "Europe/Madrid" ? " · " + esc(MP.tzCity(p.tz, "es")) : ""} · <button type="button" class="link p-linkbtn" data-mc-drop="${esc(x.id)}" data-id="${p.id}">Quitar</button></li>`).join("")}</ul>` : `<p class="small muted">Todavía nadie.</p>`}</details>`;
+  function mcFormHtml(M, x) {
+    const own = x?.own || null, sel = own ? "own:" + M.own.findIndex((o) => o.title.es === own.title.es) : x ? x.topic : M.topics[0].id;
+    const op = (v, t) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(t)}</option>`, o = own || { lang: "es", scope: "", title: {}, take: {} };
+    return `
+      <form class="p-form p-grid" id="mcEditForm" data-id="${esc(x?.id || "")}" novalidate>
+        <div><label for="mfStart">Día y hora (hora de España)</label><input id="mfStart" name="start" type="datetime-local" value="${esc(x?.start || "")}" required></div>
+        <div class="p-two"><div><label for="mfMin">Minutos</label><input id="mfMin" name="minutes" type="number" min="15" max="180" step="5" value="${x?.minutes || M.minutes}"></div>
+          <div><label for="mfSeats">Plazas</label><input id="mfSeats" name="seats" type="number" min="1" max="30" value="${x?.seats || M.seats}"></div></div>
+        <div class="full"><label for="mfTopic">Tema</label><select id="mfTopic" name="topic">${M.topics.map((t) => op(t.id, `${t.scope} · ${t.title}`)).join("")}${M.own.map((t, i) => op("own:" + i, `${t.scope} · ${t.title.es}`)).join("")}${op("new", "+ Otro tema…")}</select></div>
+        <div class="full p-grid p-mcown" ${own ? "" : "hidden"}>
+          <div><label for="mfLang">Idioma que se enseña</label><select id="mfLang" name="lang"><option value="es">Español</option><option value="ja" ${o.lang === "ja" ? "selected" : ""}>Japonés</option></select></div>
+          <div><label for="mfScope">Nivel</label><input id="mfScope" name="scope" maxlength="20" placeholder="Ej.: A1–A2" value="${esc(o.scope)}"></div>
+          <div><label for="mfTes">Título en español *</label><input id="mfTes" name="t_es" maxlength="120" value="${esc(o.title.es || "")}"></div>
+          <div><label for="mfTen">Título en inglés</label><input id="mfTen" name="t_en" maxlength="120" value="${esc(o.title.en || "")}"></div>
+          <div><label for="mfKes">Qué se llevan, en español</label><textarea id="mfKes" name="k_es" rows="2" maxlength="300" placeholder="Sales sabiendo…">${esc(o.take.es || "")}</textarea></div>
+          <div><label for="mfKen">Qué se llevan, en inglés</label><textarea id="mfKen" name="k_en" rows="2" maxlength="300" placeholder="You leave able to…">${esc(o.take.en || "")}</textarea></div>
+          <p class="small muted full p-hint">Si dejas el inglés vacío, en la web en inglés saldrá el texto en español.</p>
+        </div>
+        ${x?.people.length ? `<p class="small full">Hay ${x.people.length === 1 ? "1 persona apuntada" : x.people.length + " personas apuntadas"}. Si cambias la fecha, la hora o el tema, se les avisa por email.</p>` : ""}
+        <p class="p-msg full" role="alert"></p>
+        <div class="btn-row p-row full"><button class="btn btn-ink p-small" type="submit">${x ? "Guardar cambios" : "Publicar masterclass"}</button><button class="btn p-small" type="button" data-mc-close>Cerrar</button></div>
+      </form>`;
+  }
+  let mcData = null, mcOpen = false;
+  main.addEventListener("toggle", (e) => { if (e.target.id === "mcBox") mcOpen = e.target.open; }, true);
+  function mcBox(r) {
+    const M = r.masterclass; if (!M) return "";
+    mcData = M;
+    const when = (x) => { const t = new Date(x.start + ":00").toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long", ...(x.start.slice(0, 4) !== String(new Date().getFullYear()) ? { year: "numeric" } : {}) }); return t.charAt(0).toUpperCase() + t.slice(1) + ", " + x.start.slice(11); };
+    // También se puede cambiar una automática de más adelante, desde su día en el calendario
+    const far = mcEdit && mcEdit !== "new" && !M.list.some((x) => x.id === mcEdit) ? r.sessions.find((x) => x.mc?.id === mcEdit)?.mc : null;
+    return `
+      <details class="p-box" id="mcBox" ${mcOpen || mcEdit ? "open" : ""}><summary class="p-sum">Masterclass gratuitas (${M.list.length}): añadir, cambiar o eliminar</summary>
+        <p class="small muted">Estas son las que se ven ahora en la web para apuntarse.</p>
+        ${M.list.length || far ? `<ul class="p-sesslist">${[...M.list, ...(far ? [far] : [])].map((x) => `
+          <li class="p-sess p-mcrow"><span class="p-sess-n"><strong>${esc(when(x))}</strong><br><span class="small muted">${esc(x.scope)} · ${esc(x.title)} · ${x.minutes} min</span></span>
+            <span class="p-nowrap">${mcButtons(x)}</span>${mcEdit === x.id ? `<div class="full">${mcFormHtml(M, x)}</div>` : mcPeople(x)}</li>`).join("")}</ul>` : `<p class="muted">Ahora no hay ninguna publicada.</p>`}
+        ${mcEdit === "new" ? `<div class="p-mcnew"><strong>Nueva masterclass</strong>${mcFormHtml(M, null)}</div>` : `<div class="btn-row p-row"><button type="button" class="btn btn-ink p-small" data-mc-edit="new">+ Añadir masterclass</button></div>`}
+        <label class="check p-mcauto"><input type="checkbox" id="mcAuto" ${M.auto ? "checked" : ""}> Publicar solas las de los miércoles a las 20:00 (cuatro al mes)</label>
+        <p class="small muted p-hint">${M.auto ? "Van saliendo con mes y medio de antelación. Si lo quitas, las que ya están publicadas se quedan y no salen más." : "Está parado: solo salen las que ya estaban publicadas y las que añadas tú."}</p>
+      </details>`;
+  }
   function calendarPane(r) {
     const recent = r.recent || [];
     const inRecent = recent.some((x) => sessKey(x) === noting);
@@ -432,12 +479,11 @@
           <span class="p-sess-t">${esc(x.local.slice(11))}</span>
           <span class="p-sess-n">${esc(x.title)} <span class="muted small">· ${x.minutes} min</span> ${st}</span>
           <span class="p-nowrap">
-            ${x.kind === "masterclass" ? (x.status === "scheduled" && x.startMs > Date.now() ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}" data-people="${x.people.length}">Cancelar</button>` : "") : x.kind === "tutoring" ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}">Cancelar</button>` : x.status === "scheduled" ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}">Cancelar</button> · <button type="button" class="link p-linkbtn" data-sess-move="${esc(key)}">Mover</button>`
+            ${x.kind === "masterclass" ? (x.startMs > Date.now() ? mcButtons(x.mc) : "") : x.kind === "tutoring" ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}">Cancelar</button>` : x.status === "scheduled" ? `<button type="button" class="link p-linkbtn" data-sess-cancel="${esc(key)}">Cancelar</button> · <button type="button" class="link p-linkbtn" data-sess-move="${esc(key)}">Mover</button>`
               : `<button type="button" class="link p-linkbtn" data-sess-restore="${esc(key)}">Deshacer</button>`}
             ${noteBtn(x) ? " · " + noteBtn(x) : ""}
           </span>
-          ${x.kind === "masterclass" && x.status !== "cancelled" ? `<details class="full p-mc"><summary class="small">${x.people.length} de ${x.seats} apuntados</summary><p class="small muted">${esc(x.topic)}${x.meet ? ` · <a class="link" href="${esc(safeUrl(x.meet))}" target="_blank" rel="noopener">Meet</a>` : ""}</p>
-            ${x.people.length ? `<ul class="small">${x.people.map((p) => `<li>${esc(p.name)} · <a href="mailto:${esc(p.email)}">${esc(p.email)}</a> · ${p.lang === "en" ? "inglés" : "español"}${p.tz && p.tz !== "Europe/Madrid" ? " · " + esc(MP.tzCity(p.tz, "es")) : ""}</li>`).join("")}</ul>` : `<p class="small muted">Todavía nadie.</p>`}</details>` : ""}
+          ${x.kind === "masterclass" ? mcPeople(x.mc) : ""}
           ${noting === key && !inRecent ? noteForm(x) : ""}
           ${moving === key ? `
             <form class="p-move full" data-key="${esc(key)}">
@@ -453,6 +499,7 @@
           : `<p class="muted small">Suscríbete una vez y verás todas las clases (grupos y privadas) en tu calendario. Los cambios que hagas aquí se actualizan solos, aunque Google puede tardar unas horas en reflejarlos. Para que sea al momento, conecta Google Calendar en Ajustes.</p>
         ${calLinks(r.calendar)}`}
       </details>
+      ${mcBox(r)}
       ${recent.length ? `
       <section class="p-sec p-first">
         <h2 class="p-h2">Últimas clases <span class="muted small">(7 días)</span>${recent.filter((x) => !x.note).length ? ` <span class="p-count">${recent.filter((x) => !x.note).length}</span>` : ""}</h2>
@@ -688,8 +735,15 @@
   new MutationObserver(syncAll).observe(main, { childList: true, subtree: false });
 
   main.addEventListener("change", (e) => {
+    if (e.target.id === "mcAuto") { api("/api/admin/masterclass/auto", { method: "POST", json: { on: e.target.checked } }).then(() => show("calendario")).catch((err) => { e.target.checked = !e.target.checked; alert(errText(err)); }); return; }
     const f = e.target.form;
     if (!f) return;
+    if (e.target.id === "mfTopic") {
+      const v = e.target.value, el = f.elements, o = v.startsWith("own:") ? mcData.own[Number(v.slice(4))] : { lang: "es", scope: "", title: { es: "", en: "" }, take: { es: "", en: "" } };
+      f.querySelector(".p-mcown").hidden = !(v === "new" || v.startsWith("own:"));
+      el.lang.value = o.lang; el.scope.value = o.scope; el.t_es.value = o.title.es; el.t_en.value = o.title.en; el.k_es.value = o.take.es; el.k_en.value = o.take.en;
+      return;
+    }
     if (e.target.name === "program" && f.elements.group_id) {
       const keepLabel = f.id === "matForm" || f.id === "taskForm";
       f.elements.group_id.innerHTML = keepLabel ? groupOpts(e.target.value).replace("— Sin grupo —", "Todos los grupos del curso") : groupOpts(e.target.value);
@@ -758,11 +812,25 @@
       if (d.calFrom) { calFrom = d.calFrom; moving = null; return show("calendario"); }
       if (d.sessNote) { noting = d.sessNote; moving = null; const k = "cal" + (calFrom || ""); return paneCache[k] ? shell(calendarPane(paneCache[k])) : show("calendario"); }
       if ("noteCancel" in d) { noting = null; const k = "cal" + (calFrom || ""); return paneCache[k] ? shell(calendarPane(paneCache[k])) : show("calendario"); }
+      const calRe = () => { const k = "cal" + (calFrom || ""); return paneCache[k] ? shell(calendarPane(paneCache[k])) : show("calendario"); };
+      if (d.mcEdit) { mcEdit = d.mcEdit; await calRe(); const f = document.getElementById("mcEditForm"); f?.scrollIntoView({ block: "center" }); return f?.elements.start.focus({ preventScroll: true }); }
+      if ("mcClose" in d) { mcEdit = null; return calRe(); }
+      if (d.mcDel) {
+        const n = Number(d.people);
+        if (!confirm(`¿Eliminar esta masterclass? Desaparece de la web y de tu calendario.${n ? ` Se avisará por email a ${n === 1 ? "la persona apuntada" : `las ${n} personas apuntadas`}.` : ""} No se puede deshacer.`)) return;
+        await api("/api/admin/masterclass/" + encodeURIComponent(d.mcDel), { method: "DELETE" });
+        mcEdit = null; return show("calendario");
+      }
+      if (d.mcDrop) {
+        if (!confirm("¿Quitar a esta persona de la lista? Su plaza queda libre y no se le avisa.")) return;
+        await api(`/api/admin/masterclass/${encodeURIComponent(d.mcDrop)}/people/${d.id}`, { method: "DELETE" });
+        return show("calendario");
+      }
       if (d.sessMove) { moving = d.sessMove; return show("calendario"); }
       if ("moveCancel" in d) { moving = null; return show("calendario"); }
       if (d.sessCancel || d.sessRestore) {
         const [src, ref, orig] = (d.sessCancel || d.sessRestore).split("|");
-        if (d.sessCancel && !confirm(src === "m" ? `¿Cancelar esta masterclass?${Number(d.people) ? ` Se avisará por email a ${d.people === "1" ? "la persona apuntada" : `las ${d.people} personas apuntadas`}.` : ""} No se puede deshacer.` : "¿Cancelar esta clase?")) return;
+        if (d.sessCancel && !confirm("¿Cancelar esta clase?")) return;
         const notify = !!document.getElementById("calNotify")?.checked;
         await api("/api/admin/sessions", { method: "POST", json: { src, ref, orig, action: d.sessCancel ? "cancel" : "restore", notify } });
         return show("calendario");
@@ -844,6 +912,19 @@
         await show("calendario");
         if (r.sent) alert(`Resumen guardado y enviado a ${r.sent} ${r.sent === 1 ? "alumno" : "alumnos"}.`);
         return;
+      }
+      if (f.id === "mcEditForm") {
+        const v = el.topic.value;
+        const json = { start: el.start.value, minutes: el.minutes.value, seats: el.seats.value,
+          topic: v === "new" || v.startsWith("own:") ? { lang: el.lang.value, scope: el.scope.value, title: { es: el.t_es.value, en: el.t_en.value }, take: { es: el.k_es.value, en: el.k_en.value } } : v };
+        const send = (force) => api("/api/admin/masterclass" + (f.dataset.id ? "/" + encodeURIComponent(f.dataset.id) : ""), { method: f.dataset.id ? "PUT" : "POST", json: { ...json, force } });
+        try { await send(false); }
+        catch (err) {
+          if (err.code !== "clash") throw err;
+          if (!confirm(`A esa hora ya tienes «${err.data?.title}» (${err.data?.at}). ¿Guardarla igualmente?`)) { btn.disabled = false; return; }
+          await send(true);
+        }
+        mcEdit = null; return show("calendario");
       }
       if (f.classList.contains("p-move")) {
         const [src, ref, orig] = f.dataset.key.split("|");
