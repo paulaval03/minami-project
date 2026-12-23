@@ -930,3 +930,5 @@ main .wrap>p.small,main .pgroup>p.small,.founder-note p,.faq p{max-width:none}
 .next2-date strong{display:block;font:600 1.5rem/1.2 var(--serif);color:var(--ink)}
 @media (max-width:860px){.next2{grid-template-columns:1fr;gap:3rem}.next2>div{padding:0}.next2>div+div{border-left:0;border-top:1px solid var(--line);padding:3rem 0 0}.next2-pick{margin-top:.8rem}.next2-date{margin-top:.4rem}}
 .badge[hidden]{display:none}
+.start3 .pr{position:relative}.start3 .pr .badge{position:absolute;left:0;bottom:calc(100% - .55rem);margin:0}
+@media (max-width:860px){.start3 .pr:has(.badge){padding-top:2.4rem}.start3 .pr .badge{bottom:auto;top:.4rem}}
