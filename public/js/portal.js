@@ -23,7 +23,7 @@
       perMonth: "/mes", endsOnly: (d) => `Tienes clases hasta el ${d}.`, endsOn: (d) => `Has cancelado la renovación: tienes clases hasta el ${d}.`, endsHelp: "Si cambias de idea, puedes reactivarla antes de esa fecha en «Suscripción y facturas».", group: "Grupo", schedule: "Horario", starts: "Empieza el", joinClass: "Entrar a clase", joinPrivate: "Entrar a la clase privada",
       privN: (n) => `${n} clases privadas de 50 min al mes`, privAddon: (n) => `+ ${n} clases privadas de 50 min al mes`, privSchedule: "Horario de tus clases privadas",
       tbd: "Tu profesora te confirmará el horario.", manage: "Suscripción y facturas", manageHelp: "Cambia tu tarjeta, descarga facturas o cancela tu suscripción.",
-      tasks: "Tareas", noTasks: "No tienes tareas por ahora.", unit: (n) => `Unidad ${n}`, general: "General", due: "Entrega antes del",
+      tasks: "Tareas", taskFiles: "Archivos de la tarea", noTasks: "No tienes tareas por ahora.", unit: (n) => `Unidad ${n}`, general: "General", due: "Entrega antes del",
       st_todo: "Pendiente", st_sent: "Entregada", st_done: "Corregida", yourAnswer: "Tu respuesta", attach: "Adjuntar archivo (opcional, máx. 20 MB)",
       send: "Entregar", resend: "Volver a entregar", sent: "Entregada. Tu profesora la corregirá en la próxima tutoría o antes.",
       yourFile: "Tu archivo", feedback: "Corrección de tu profesora", fbFile: "Archivo corregido", correctedOn: "Corregida el",
@@ -70,7 +70,7 @@
       perMonth: "/month", endsOnly: (d) => `You have classes until ${d}.`, endsOn: (d) => `You have cancelled the renewal: you have classes until ${d}.`, endsHelp: "If you change your mind, you can reactivate it before that date in “Subscription and invoices”.", group: "Group", schedule: "Schedule", starts: "Starts on", joinClass: "Join class", joinPrivate: "Join private class",
       privN: (n) => `${n} private 50-min classes a month`, privAddon: (n) => `+ ${n} private 50-min classes a month`, privSchedule: "Your private class schedule",
       tbd: "Your teacher will confirm the schedule.", manage: "Subscription and invoices", manageHelp: "Change your card, download invoices or cancel your subscription.",
-      tasks: "Homework", noTasks: "No homework for now.", unit: (n) => `Unit ${n}`, general: "General", due: "Due by",
+      tasks: "Homework", taskFiles: "Homework files", noTasks: "No homework for now.", unit: (n) => `Unit ${n}`, general: "General", due: "Due by",
       st_todo: "To do", st_sent: "Submitted", st_done: "Corrected", yourAnswer: "Your answer", attach: "Attach a file (optional, max. 20 MB)",
       send: "Submit", resend: "Submit again", sent: "Submitted. Your teacher will correct it in your next tutorial or sooner.",
       yourFile: "Your file", feedback: "Your teacher's correction", fbFile: "Corrected file", correctedOn: "Corrected on",
@@ -288,6 +288,7 @@
         </summary>
         <div class="p-task-b">
           ${a.instructions ? `<div class="p-instr">${richText(a.instructions)}</div>` : ""}
+          ${a.files?.length ? `<p class="p-lbl">${t("taskFiles")}</p><ul class="p-files">${a.files.map((x) => `<li><a class="link" href="/api/files/task/${x.id}">${esc(x.name)}</a> <span class="muted small">${esc(fmtSize(x.size))}</span></li>`).join("")}</ul>` : ""}
           ${status === "done" ? `
             ${a.sub_text ? `<p class="p-lbl">${t("yourAnswer")}</p><div class="p-quote">${richText(a.sub_text)}</div>` : ""}
             ${a.sub_filename ? `<p><a class="link" href="/api/files/submission/${a.sub_id}">${t("yourFile")}: ${esc(a.sub_filename)}</a></p>` : ""}

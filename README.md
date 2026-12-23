@@ -103,6 +103,9 @@ Cada cambio que subas a GitHub se publica solo.
 - El navegador guarda en `sessionStorage` (claves `mpc:*`, se borran al salir) la última pantalla para pintarla al instante y actualizarla por detrás. El chat muestra el mensaje antes de que responda el servidor.
 - Pruebas locales: `DB_DELAY=60` en `.dev.vars` simula una base de datos lejana y añade las cabeceras `x-db-trips` y `x-ms`. No lo pongas en Cloudflare.
 
+### Archivos de las tareas
+- `task_files` (varios por tarea, máx. 10; en KV `t:<id>`). El panel crea la tarea, sube los archivos uno a uno (`POST /api/admin/assignments/:id/file`) y, al final, pide el email (`…/notify`). Descarga: `/api/files/task/:id`, solo la profesora y los alumnos que ven esa tarea.
+
 ### Recordatorios e historial
 - El cron de cada 15 min envía un email al alumno cuando falta 24 h o menos para cada clase (grupo, privada o tutoría), y nunca con menos de 2 h. Tabla `reminders` para no repetir; si la clase se mueve, se manda otro con la hora nueva. Se envía después de traer los cambios de Google.
 - `class_log`: una fila por alumno y clase ya dada. La escribe `logClasses()` desde el cron y justo antes de cualquier cambio de horario, grupo o matrícula. **Si añades otra forma de cambiar un horario, llama antes a `logFirst(env)`**: las clases futuras se calculan con el horario actual, y sin esto el historial se perdería.

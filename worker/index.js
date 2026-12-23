@@ -27,6 +27,9 @@ const SCHEMA = [
      unit INTEGER, title TEXT NOT NULL, kind TEXT NOT NULL, url TEXT, filename TEXT, mime TEXT, size INTEGER, created_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS assignments (id INTEGER PRIMARY KEY AUTOINCREMENT, program TEXT NOT NULL, group_id INTEGER, user_id INTEGER,
      unit INTEGER, title TEXT NOT NULL, instructions TEXT, due TEXT, created_at INTEGER NOT NULL)`,
+  // Archivos que la profesora adjunta a una tarea (en KV: t:<id>)
+  `CREATE TABLE IF NOT EXISTS task_files (id INTEGER PRIMARY KEY AUTOINCREMENT, assignment_id INTEGER NOT NULL, filename TEXT NOT NULL, mime TEXT, size INTEGER)`,
+  `CREATE INDEX IF NOT EXISTS ix_tf ON task_files(assignment_id)`,
   `CREATE TABLE IF NOT EXISTS submissions (id INTEGER PRIMARY KEY AUTOINCREMENT, assignment_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
      text TEXT, filename TEXT, mime TEXT, size INTEGER, submitted_at INTEGER NOT NULL,
      feedback TEXT, fb_filename TEXT, fb_mime TEXT, fb_size INTEGER, corrected_at INTEGER, UNIQUE(assignment_id, user_id))`,
@@ -66,7 +69,7 @@ const COLUMNS = {
   messages: { file_key: "TEXT", file_name: "TEXT", file_mime: "TEXT", file_size: "INTEGER" }
 };
 // Súbelo cada vez que cambie SCHEMA o COLUMNS: así la comprobación completa solo se hace una vez por versión
-const SCHEMA_V = "2026-12-23";
+const SCHEMA_V = "2026-12-23b";
 let schemaReady = false, schemaRun = null;
 // Las peticiones que llegan a la vez esperan a la misma comprobación en vez de lanzar cada una la suya
 function ensureSchema(db) {
@@ -308,6 +311,14 @@ function scopeSql(userId, alias = "") {
       AND (${a}group_id IS NULL OR ${a}group_id IN (SELECT group_id FROM enrollments WHERE user_id = ? AND group_id IS NOT NULL))))`,
     args: [userId, userId, userId, userId]
   };
+}
+// Reparte los archivos entre sus tareas
+const withFiles = (list, files) => list.map((a) => ({ ...a, files: files.filter((f) => f.assignment_id === a.id && f.filename).map((f) => ({ id: f.id, name: f.filename, size: f.size })) }));
+const MAX_TASK_FILES = 10;
+async function dropTaskFiles(env, where, ...args) {
+  const { results } = await env.DB.prepare(`SELECT id FROM task_files WHERE ${where}`).bind(...args).all();
+  await Promise.all(results.map((f) => env.FILES.delete(`t:${f.id}`)));
+  await env.DB.prepare(`DELETE FROM task_files WHERE ${where}`).bind(...args).run();
 }
 async function canSeeItem(env, table, id, userId) {
   const s = scopeSql(userId);
@@ -1167,7 +1178,7 @@ async function api(req, env, url, ctx) {
     const s = scopeSql(user.id), sa = scopeSql(user.id, "a");
     const t = todayMadrid();
     // Todo en paralelo: un solo viaje a la base de datos para los datos y otro (a la vez) para las clases
-    const [[enrR, matR, asgR, setR, notesR], sessions, history] = await Promise.all([
+    const [[enrR, matR, asgR, setR, notesR, tfR], sessions, history] = await Promise.all([
       env.DB.batch([
         enrQ(env, user.id),
         env.DB.prepare(`SELECT id, program, unit, title, kind, url, filename, size, created_at FROM materials WHERE ${s.sql} ORDER BY unit IS NULL, unit, id`).bind(...s.args),
@@ -1181,7 +1192,8 @@ async function api(req, env, url, ctx) {
         env.DB.prepare(`SELECT * FROM class_notes WHERE (src = 'e' AND ref IN (SELECT id FROM enrollments WHERE user_id = ?))
           OR (src = 'g' AND ref IN (SELECT group_id FROM enrollments WHERE user_id = ? AND group_id IS NOT NULL))
           OR (src = 'b' AND ref IN (SELECT id FROM bookings WHERE user_id = ?))
-          OR EXISTS (SELECT 1 FROM class_log l WHERE l.user_id = ? AND l.src = class_notes.src AND l.ref = class_notes.ref AND l.orig = class_notes.orig)`).bind(user.id, user.id, user.id, user.id)
+          OR EXISTS (SELECT 1 FROM class_log l WHERE l.user_id = ? AND l.src = class_notes.src AND l.ref = class_notes.ref AND l.orig = class_notes.orig)`).bind(user.id, user.id, user.id, user.id),
+        env.DB.prepare(`SELECT id, assignment_id, filename, size FROM task_files WHERE assignment_id IN (SELECT id FROM assignments WHERE ${s.sql}) ORDER BY id`).bind(...s.args)
       ]),
       loadSessions(env, user.id, isoDay(Date.parse(t) - 864e5), isoDay(Date.parse(t) + 28 * 864e5)),
       loadHistory(env, user.id, Date.now() - HISTORY_DAYS * 864e5)
@@ -1205,7 +1217,7 @@ async function api(req, env, url, ctx) {
         private_slots: parseSlots(e.private_slots),
         group: e.group_id ? { name: e.g_name, schedule_es: e.schedule_es || slotsText(parseSlots(e.g_slots), "es"), schedule_en: e.schedule_en || slotsText(parseSlots(e.g_slots), "en"), meet_url: e.meet_url, start_date: e.start_date, slots: parseSlots(e.g_slots) } : null
       })),
-      materials: matR.results, assignments: asgR.results
+      materials: matR.results, assignments: withFiles(asgR.results, tfR.results)
     });
   }
 
@@ -1392,6 +1404,11 @@ async function api(req, env, url, ctx) {
         : await canSeeItem(env, "materials", id, user.id);
       if (!mat || mat.kind !== "file") return err(404, "not_found");
       return sendFile(env, `m:${id}`, mat.filename, mat.mime);
+    }
+    if (seg[1] === "task") {
+      const f = await env.DB.prepare(`SELECT * FROM task_files WHERE id = ?`).bind(id).first();
+      if (!f || (user.role !== "admin" && !(await canSeeItem(env, "assignments", f.assignment_id, user.id)))) return err(404, "not_found");
+      return sendFile(env, `t:${id}`, f.filename, f.mime);
     }
     if (seg[1] === "submission" || seg[1] === "feedback") {
       const sub = await env.DB.prepare(`SELECT * FROM submissions WHERE id = ?`).bind(id).first();
@@ -1586,6 +1603,7 @@ async function api(req, env, url, ctx) {
   if (R[0] === "students" && R[1] && !R[2] && m === "DELETE") {
     const srcBefore = await userSources(env, id);
     await cancelFuture(env, ctx, url, id, "teacher");
+    await dropTaskFiles(env, "assignment_id IN (SELECT id FROM assignments WHERE user_id = ?)", id);
     const { results: subs } = await env.DB.prepare(`SELECT id FROM submissions WHERE user_id = ?`).bind(id).all();
     const { results: mats } = await env.DB.prepare(`SELECT id FROM materials WHERE user_id = ? AND kind = 'file'`).bind(id).all();
     const { results: cfiles } = await env.DB.prepare(`SELECT file_key FROM messages WHERE user_id = ? AND file_key IS NOT NULL`).bind(id).all();
@@ -1802,24 +1820,46 @@ async function api(req, env, url, ctx) {
 
   if (R[0] === "assignments") {
     if (m === "GET" && !R[1]) {
-      const { results } = await env.DB.prepare(
+      const [{ results }, tf] = await env.DB.batch([env.DB.prepare(
         `SELECT a.*, (SELECT COUNT(*) FROM submissions s WHERE s.assignment_id = a.id) AS n_sub,
                 (SELECT COUNT(*) FROM submissions s WHERE s.assignment_id = a.id AND s.corrected_at IS NULL) AS n_pending
-         FROM assignments a ORDER BY a.created_at DESC`).all();
-      return json({ assignments: results });
+         FROM assignments a ORDER BY a.created_at DESC`), env.DB.prepare(`SELECT id, assignment_id, filename, size FROM task_files ORDER BY id`)]);
+      return json({ assignments: withFiles(results, tf.results) });
     }
     if ((m === "POST" && !R[1]) || (m === "PUT" && R[1] && !R[2])) {
       const b = await body(req), t = target(b), title = str(b.title, 200);
       if (!t || !title) return err(400, "invalid");
       const vals = [t.program, t.group_id, t.user_id, t.unit, title, str(b.instructions, 20000), str(b.due, 10) || null];
+      let newId = null;
       if (m === "POST") {
-        await env.DB.prepare(`INSERT INTO assignments (program, group_id, user_id, unit, title, instructions, due, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(...vals, now()).run();
+        newId = (await env.DB.prepare(`INSERT INTO assignments (program, group_id, user_id, unit, title, instructions, due, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(...vals, now()).first()).id;
         if (b.notify && mailEnabled(env)) ctx.waitUntil(notifyStudents(env, t, title, vals[6], url.origin));
       }
       else await env.DB.prepare(`UPDATE assignments SET program = ?, group_id = ?, user_id = ?, unit = ?, title = ?, instructions = ?, due = ? WHERE id = ?`).bind(...vals, id).run();
+      return json({ ok: true, id: newId || id });
+    }
+    // Archivos de la tarea. El aviso por email va aparte, cuando ya están todos subidos
+    if (m === "POST" && R[1] && ["file", "notify"].includes(R[2])) {
+      const a = await env.DB.prepare(`SELECT a.*, (SELECT COUNT(*) FROM task_files f WHERE f.assignment_id = a.id) AS nf FROM assignments a WHERE a.id = ?`).bind(id).first();
+      if (!a) return err(404, "not_found");
+      if (R[2] === "notify") {
+        if (mailEnabled(env)) ctx.waitUntil(notifyStudents(env, a, a.title, a.due, url.origin));
+        return json({ ok: true });
+      }
+      if (a.nf >= MAX_TASK_FILES) return err(400, "too_many_files");
+      const fid = (await env.DB.prepare(`INSERT INTO task_files (assignment_id, filename) VALUES (?, '') RETURNING id`).bind(id).first()).id;
+      let f;
+      try { f = await putFile(req, env, `t:${fid}`); } catch (e) { await dropTaskFiles(env, "id = ?", fid); throw e; }
+      if (f.error) { await dropTaskFiles(env, "id = ?", fid); return err(400, f.error); }
+      await env.DB.prepare(`UPDATE task_files SET filename = ?, mime = ?, size = ? WHERE id = ?`).bind(f.filename, f.mime, f.size, fid).run();
+      return json({ ok: true, id: fid });
+    }
+    if (m === "DELETE" && R[1] && R[2] === "file" && R[3]) {
+      await dropTaskFiles(env, "id = ? AND assignment_id = ?", Number(R[3]), id);
       return json({ ok: true });
     }
-    if (m === "DELETE" && R[1]) {
+    if (m === "DELETE" && R[1] && !R[2]) {
+      await dropTaskFiles(env, "assignment_id = ?", id);
       const { results: subs } = await env.DB.prepare(`SELECT id FROM submissions WHERE assignment_id = ?`).bind(id).all();
       await Promise.all(subs.flatMap((s) => [env.FILES.delete(`s:${s.id}`), env.FILES.delete(`f:${s.id}`)]));
       await env.DB.batch([

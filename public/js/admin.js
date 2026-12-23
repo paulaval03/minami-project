@@ -25,7 +25,7 @@
   const msg = (el, text, ok) => { if (!el) return; el.textContent = text || ""; el.className = "p-msg" + (ok ? " ok-msg" : text ? " err-msg" : ""); };
   const ERR = {
     email_exists: "Ya hay una cuenta con ese email.", invalid: "Revisa los campos obligatorios.", invalid_url: "El enlace no es válido (debe empezar por https://).",
-    file_too_large: "El archivo pesa más de 20 MB.", empty_file: "El archivo está vacío.", weak_password: "La contraseña debe tener al menos 10 caracteres.",
+    too_many_files: "Como máximo 10 archivos por tarea.", file_too_large: "El archivo pesa más de 20 MB.", empty_file: "El archivo está vacío.", weak_password: "La contraseña debe tener al menos 10 caracteres.",
     bad_key: "La clave de configuración no es correcta.", setup_disabled: "Falta la variable SETUP_KEY en Cloudflare.", bad_credentials: "Email o contraseña incorrectos.",
     too_many_attempts: "Demasiados intentos. Espera 15 minutos."
   };
@@ -610,6 +610,8 @@
   }
 
   /* --- Tareas --- */
+  const MAX_TASK_FILES = 10;
+  const taskFile = (x) => `<a class="link" href="/api/files/task/${x.id}">${esc(x.name)}</a> <span class="muted">${esc(fmtSize(x.size))}</span>`;
   function taskForm(a) {
     return `
       <form id="taskForm" class="p-form p-grid" data-id="${a ? a.id : ""}" novalidate>
@@ -617,6 +619,8 @@
         <div><label>Título *</label><input name="title" value="${esc(a?.title || "")}" required></div>
         <div><label>Fecha límite</label><input name="due" type="date" value="${esc(a?.due || "")}"></div>
         <div class="full"><label>Instrucciones</label><textarea name="instructions">${esc(a?.instructions || "")}</textarea></div>
+        ${a?.files?.length ? `<div class="full"><span class="lbl">Archivos de la tarea</span>${a.files.map((x) => `<p class="small">${taskFile(x)} <label class="check p-rmf"><input type="checkbox" name="rmf" value="${x.id}"> Quitar</label></p>`).join("")}</div>` : ""}
+        <div class="full"><label>${a?.files?.length ? "Añadir archivos" : "Adjuntar archivos (opcional)"}</label><input name="files" type="file" multiple><p class="small muted p-hint">Puedes elegir varios a la vez: hasta ${MAX_TASK_FILES}, de 20 MB cada uno como máximo.</p></div>
         ${!a && S.mailEnabled ? `<label class="check full"><input type="checkbox" name="notify" checked> Avisar por email a los alumnos</label>` : ""}
         <p class="p-msg full" role="alert"></p>
         <div class="full btn-row p-row"><button class="btn btn-ink" type="submit">${a ? "Guardar cambios" : "Publicar tarea"}</button>
@@ -631,7 +635,7 @@
       <section class="p-sec"><h2 class="p-h2">${a ? "Editar tarea" : "Nueva tarea"}</h2>${taskForm(a)}</section>
       <section class="p-sec"><h2 class="p-h2">Tareas</h2>
         ${list.length ? `<div class="tbl-wrap"><table class="p-table"><thead><tr><th>Tarea</th><th>Para</th><th>Entregas</th><th></th></tr></thead><tbody>
-        ${list.map((x) => `<tr><td><strong>${esc(x.title)}</strong><br><span class="muted small">${x.unit ? "Unidad " + x.unit : "General"}${x.due ? " · entrega " + esc(fmtDate(x.due, "es")) : ""}</span></td>
+        ${list.map((x) => `<tr><td><strong>${esc(x.title)}</strong><br><span class="muted small">${x.unit ? "Unidad " + x.unit : "General"}${x.due ? " · entrega " + esc(fmtDate(x.due, "es")) : ""}${x.files?.length ? ` · ${x.files.length === 1 ? "1 archivo" : x.files.length + " archivos"}` : ""}</span></td>
           <td class="small">${targetText(x)}</td>
           <td>${x.n_sub}${x.n_pending ? ` <span class="p-st p-st-todo">${x.n_pending} por corregir</span>` : ""}</td>
           <td class="p-nowrap"><button type="button" class="link p-linkbtn" data-open-task="${x.id}">Entregas</button> · <button type="button" class="link p-linkbtn" data-edit-task="${x.id}">Editar</button> · <button type="button" class="link p-linkbtn" data-del-task="${x.id}">Borrar</button></td></tr>`).join("")}
@@ -644,6 +648,7 @@
       <h2 class="p-h2">${esc(a.title)}</h2>
       <p class="muted small">${targetText(a)}${a.due ? " · entrega " + esc(fmtDate(a.due, "es")) : ""}</p>
       ${a.instructions ? `<div class="p-instr">${richText(a.instructions)}</div>` : ""}
+      ${(a.files || []).map((x) => `<p class="small">${taskFile(x)}</p>`).join("")}
       <section class="p-sec">
         ${subs.length ? subs.map((s) => `
           <article class="p-box p-subm">
@@ -869,7 +874,24 @@
       if (f.id === "taskForm") {
         const tgt = readTarget(f);
         if (tgt.user_id === null && f.querySelector("[name=mode]:checked").value === "user") throw { code: "invalid" };
-        await api(f.dataset.id ? `/api/admin/assignments/${f.dataset.id}` : "/api/admin/assignments", { method: f.dataset.id ? "PUT" : "POST", json: { ...tgt, title: el.title.value, due: el.due.value, instructions: el.instructions.value, notify: !!el.notify?.checked } });
+        const files = [...el.files.files], rm = [...f.querySelectorAll("[name=rmf]:checked")].map((x) => x.value);
+        if (files.some((x) => x.size > MAX_FILE)) throw { code: "file_too_large" };
+        const kept = f.querySelectorAll("[name=rmf]").length - rm.length;
+        if (kept + files.length > MAX_TASK_FILES) throw { code: "too_many_files" };
+        const r = await api(f.dataset.id ? `/api/admin/assignments/${f.dataset.id}` : "/api/admin/assignments", { method: f.dataset.id ? "PUT" : "POST", json: { ...tgt, title: el.title.value, due: el.due.value, instructions: el.instructions.value } });
+        try {
+          for (const x of rm) await api(`/api/admin/assignments/${r.id}/file/${x}`, { method: "DELETE" });
+          for (const [i, file] of files.entries()) {
+            msg(m, files.length > 1 ? `Subiendo archivo ${i + 1} de ${files.length}…` : "Subiendo archivo…", true);
+            await api(`/api/admin/assignments/${r.id}/file`, { method: "POST", file });
+          }
+        } catch (err2) {
+          // Tarea nueva a medias: se quita para poder volver a publicarla. Si se estaba editando, se vuelve a cargar tal como ha quedado
+          if (!f.dataset.id) { await api(`/api/admin/assignments/${r.id}`, { method: "DELETE" }).catch(() => {}); throw err2; }
+          alert("La tarea se ha guardado, pero no todos los archivos. " + errText(err2)); return show("tareas");
+        }
+        // El email sale al final, con los archivos ya subidos
+        if (el.notify?.checked) await api(`/api/admin/assignments/${r.id}/notify`, { method: "POST", json: {} }).catch(() => alert("La tarea está publicada, pero no se ha podido enviar el aviso por email."));
         editTask = null; return show("tareas");
       }
       if (f.classList.contains("p-fbform")) {
