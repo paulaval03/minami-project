@@ -1,0 +1,23 @@
+---
+/* Dirección única para Stripe (solo admite una por cuenta): lleva a la versión en el idioma en que se estaba viendo la web */
+import { pageUrl } from "../data/site.js";
+const es = pageUrl("privacidad", "es"), en = pageUrl("privacidad", "en");
+---
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy · Privacidad | MINAMI PROJECT</title>
+<meta name="robots" content="noindex">
+<script is:inline define:vars={{ es, en }}>
+  var l = null;
+  try { l = localStorage.getItem("minami-lang"); } catch (e) {}
+  if (l !== "es" && l !== "en") l = (navigator.language || "en").toLowerCase().indexOf("es") === 0 ? "es" : "en";
+  location.replace(l === "es" ? es : en);
+</script>
+</head>
+<body>
+<p><a href={en}>English</a> · <a href={es}>Español</a></p>
+</body>
+</html>

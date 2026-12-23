@@ -31,14 +31,24 @@
     if (!F_ || !F_.enabled || founderLeft === 0 || !F_.prices || !F_.prices[a] || !F_.codes || !F_.codes[a]) return 0;
     return Math.max(0, addonPrice(a) - F_.prices[a]);
   }
-  if (D.founder && D.founder.enabled && window.fetch && ($("#contactForm") || $(".founder-note"))) {
+  if (D.founder && D.founder.enabled && window.fetch && ($("#contactForm") || $(".founder-note") || $("[data-fp]"))) {
     fetch("/api/public/founder").then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
       if (!r || typeof r.left !== "number") return;
       founderLeft = r.left;
       if (!founderLeft) $$(".founder-note").forEach(function (n) { n.hidden = true; });
-      if ($("#contactForm")) updateForm();
+      if ($("#contactForm")) { drawPlans(); updateForm(); }
+      drawFounderPrices();
     }).catch(function () {});
   }
+
+  // Fichas de clases privadas: el precio con el descuento, mientras queden plazas
+  function drawFounderPrices() {
+    $$("[data-fp]").forEach(function (el) {
+      var n = el.dataset.fp, off = founderOff(n), full = addonPrice(n);
+      el.innerHTML = (off ? "<s>" + esc(eur(full)) + "</s> " : "") + esc(perMonth(full - off)) + (off ? ' <span class="badge">' + (ES ? "Precio fundador" : "Founding price") + "</span>" : "");
+    });
+  }
+  drawFounderPrices();
 
   /* ---------- Filtros de la página de precios ---------- */
   function setFilter(f) {
@@ -145,6 +155,8 @@
     err.textContent = "";
     var fd = new FormData(mcForm); fd.append("lang", D.lang); fd.append("form", "masterclass");
     send(D.forms.masterclass, fd).then(function () {
+      var wait = mSel.selectedOptions[0] && mSel.selectedOptions[0].hasAttribute("data-waiting");
+      $$("#mcOk [data-ok]").forEach(function (el) { el.hidden = (el.dataset.ok === "wait") !== !!wait; });
       mcForm.hidden = true; var ok = $("#mcOk"); ok.classList.add("show"); ok.setAttribute("tabindex", "-1"); ok.focus();
     }).catch(function () { err.textContent = ES ? "No se ha podido enviar. Inténtalo de nuevo en un momento." : "It couldn't be sent. Please try again in a moment."; });
   });
@@ -161,38 +173,66 @@
   /* ---------- Formulario de reserva y contacto ---------- */
   var form = $("#contactForm");
   function formLang() { var r = form && form.querySelector('input[name="lang"]:checked'); return r ? r.value : ""; }
-  function fillProgramSelect() {
-    var sel = $("#f-program"), cur = sel.value, lang = formLang();
-    var html = '<option value="">' + (ES ? "No lo sé todavía" : "Not sure yet") + "</option>";
-    D.programs.forEach(function (p) {
-      if (p.soon || (lang && p.lang !== lang)) return; // «Próximamente» nunca se puede elegir
-      html += '<option value="' + p.id + '">' + (ES ? "Curso " : "Course ") + esc(p.level) + " · " + esc(p.name) + " — " + esc(perMonth(D.prices[p.price])) + "</option>";
+  /* Las opciones se eligen en tarjetas; #f-intent, #f-program y #f-addon guardan el valor */
+  function priceHtml(full, off) { return (off ? "<s>" + esc(eur(full)) + "</s> " : "") + "<b>" + esc(eur(full - off)) + "</b>" + esc(D.labels.perMonth); }
+  function drawPlans() {
+    var lang = formLang(), cur = $("#f-program").value, ad = $("#f-addon").value, list = [];
+    $("#bkPlanWrap").hidden = !lang;
+    if (!lang) return;
+    if (lang === "es") ["4", "8"].forEach(function (n) {
+      var full = addonPrice(n), off = founderOff(n), per = (full - off) / Number(n), perTxt = Number.isInteger(per) ? String(per) : per.toFixed(2);
+      list.push({ v: "private:" + n, kick: ES ? "Solo tú y la profesora" : "Just you and your teacher", title: ES ? n + " clases privadas al mes" : n + " private classes a month",
+        desc: ES ? "Cualquier nivel, a tu ritmo. Sale a " + perTxt.replace(".", ",") + "\u00a0€ la clase de 50 min." : "Any level, at your pace. That's €" + perTxt + " per 50-min class.",
+        price: priceHtml(full, off), on: cur === "private" && ad === n });
     });
-    if (!lang || lang === "es") html += '<option value="private">' + (ES ? "Solo clases privadas de español" : "Private Spanish classes only") + "</option>";
-    sel.innerHTML = html;
-    if (Array.prototype.some.call(sel.options, function (o) { return o.value === cur; })) sel.value = cur;
-    var ad = $("#f-addon"), acur = ad.value || "0";
-    ad.innerHTML = '<option value="0">' + (ES ? "Sin clases privadas" : "No private classes") + '</option><option value="4">' + esc(D.labels.addon4) + '</option><option value="8">' + esc(D.labels.addon8) + "</option>";
-    ad.value = acur;
-    updateForm();
+    D.programs.forEach(function (p) {
+      if (p.soon || p.lang !== lang) return; // «Próximamente» nunca se puede elegir
+      list.push({ v: p.id + ":", kick: (ES ? "Curso en grupo · " : "Group course · ") + p.level, title: p.name, desc: p.tag, price: priceHtml(D.prices[p.price], 0), on: cur === p.id });
+    });
+    $("#bkPlans").innerHTML = list.map(function (x) {
+      return '<label class="bk-plan"><input type="radio" name="plan" value="' + esc(x.v) + '"' + (x.on ? " checked" : "") + '><span class="bk-kick">' + esc(x.kick) + '</span><span class="bk-title">' + esc(x.title) + '</span><span class="bk-desc">' + esc(x.desc) + '</span><span class="bk-price">' + x.price + "</span></label>";
+    }).join("");
+    var f = $("#bkFounder"), show = lang === "es" && (founderOff("4") || founderOff("8"));
+    f.hidden = !show;
+    if (show) f.innerHTML = "<b>" + (ES ? "Precio fundador." : "Founding price.") + "</b> " + esc(founderLeft
+      ? (ES ? (founderLeft === 1 ? "Queda 1" : "Quedan " + founderLeft) + " de " + D.founder.seats + " plazas en clases privadas. Lo mantienes mientras sigas suscrito."
+            : founderLeft + " of " + D.founder.seats + " places left on private classes. You keep it for as long as you stay subscribed.")
+      : (ES ? "En clases privadas, para las " + D.founder.seats + " primeras personas. Lo mantienes mientras sigas suscrito." : "On private classes, for the first " + D.founder.seats + " people. You keep it for as long as you stay subscribed."));
+    drawExtras();
   }
+  function drawExtras() {
+    var ad = $("#f-addon").value;
+    $("#bkExtras").innerHTML = ["0", "4", "8"].map(function (n) {
+      return '<label><input type="radio" name="extra" value="' + n + '"' + (ad === n ? " checked" : "") + "> <span>" + (n === "0" ? (ES ? "Solo el curso" : "Course only") : (ES ? "+ " + n + " clases · " : "+ " + n + " classes · ") + priceHtml(addonPrice(n), founderOff(n))) + "</span></label>";
+    }).join("");
+  }
+  function setMode(m) {
+    $("#f-intent").value = m;
+    $$("[data-mode]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.mode === m)); });
+    $$("[data-only]").forEach(function (el) { el.hidden = el.dataset.only !== m; });
+    if (m !== "book") { $("#f-program").value = ""; $("#f-addon").value = "0"; }
+    openMsg(m !== "book" || !!form.message.value);
+    drawPlans(); updateForm();
+  }
+  function openMsg(o) { $("#bkMsg").hidden = !o; $("#bkMsgOpen").hidden = o || $("#f-intent").value !== "book"; $("#bkMsgBtn").setAttribute("aria-expanded", String(o)); }
   function updateForm() {
     var lang = formLang(), p = $("#f-program").value, ad = $("#f-addon"), intent = $("#f-intent").value;
     var pr = prog(p);
-    var showAddon = lang === "es" && intent === "book" && (p === "private" || (pr && pr.lang === "es"));
-    $("#addonRow").hidden = !showAddon;
-    if (!showAddon) ad.value = "0";
-    ad.querySelector('option[value="0"]').disabled = p === "private";
+    if (intent !== "book" || !lang || (pr && pr.lang !== lang) || (p === "private" && lang !== "es")) { p = $("#f-program").value = ""; pr = null; ad.value = "0"; }
     if (p === "private" && ad.value === "0") ad.value = "4";
+    if (pr && pr.lang !== "es") ad.value = "0";
+    $("#addonRow").hidden = !(intent === "book" && pr && pr.lang === "es");
+    if ($("#bkPlanWrap")) $("#bkPlanWrap").hidden = intent !== "book" || !lang;
     var lines = [];
     if (intent === "book" && p) {
       if (p !== "private" && pr) lines.push([(ES ? "Curso " : "Course ") + pr.level, D.prices[pr.price]]);
       if (ad.value === "4") lines.push([ES ? "4 clases privadas de español" : "4 private Spanish classes", D.prices.priv4]);
       if (ad.value === "8") lines.push([ES ? "8 clases privadas de español" : "8 private Spanish classes", D.prices.priv8]);
     }
-    var sum = $("#f-summary");
+    var sum = $("#f-summary"), total = 0;
     if (lines.length) {
-      var total = lines.reduce(function (a, l) { return a + l[1]; }, 0), off = founderOff(ad.value), full = total;
+      total = lines.reduce(function (a, l) { return a + l[1]; }, 0);
+      var off = founderOff(ad.value), full = total;
       if (off) { lines.push([ES ? "Precio fundador" : "Founding price", -off]); total -= off; }
       sum.innerHTML = '<p class="lbl">' + (ES ? "Tu suscripción mensual" : "Your monthly subscription") + "</p><ul>" +
         lines.map(function (l) { return "<li" + (l[1] < 0 ? ' class="sum-off"' : "") + "><span>" + esc(l[0]) + "</span><span>" + (l[1] < 0 ? "−" : "") + esc(perMonth(Math.abs(l[1]))) + "</span></li>"; }).join("") +
@@ -201,7 +241,9 @@
         (ES ? "Un solo cargo al mes, sin permanencia. El pago se hace en la página segura de Stripe." : "One monthly charge, no lock-in. Payment is made on Stripe's secure page.") + "</p>";
       sum.hidden = false;
     } else { sum.hidden = true; sum.innerHTML = ""; }
-    $("#f-submit").textContent = intent === "book" && p ? (ES ? "Reservar y continuar al pago" : "Book and continue to payment") : (ES ? "Enviar mi solicitud" : "Send my request");
+    var btn = $("#f-submit");
+    btn.textContent = intent !== "book" ? (ES ? "Enviar" : "Send")
+      : lines.length ? (ES ? "Continuar al pago · " : "Continue to payment · ") + perMonth(total) : (ES ? "Continuar al pago" : "Continue to payment");
   }
   function toggleMinor() {
     var r = form.querySelector('input[name="who"]:checked');
@@ -210,24 +252,29 @@
   if (form) {
     var q = new URLSearchParams(location.search);
     if (q.get("lang")) { var rl = form.querySelector('input[name="lang"][value="' + q.get("lang") + '"]'); if (rl) rl.checked = true; }
-    $("#f-intent").value = ["book", "waitlist", "question"].indexOf(q.get("intent")) > -1 ? q.get("intent") : (q.get("program") ? "book" : "question");
-    fillProgramSelect();
+    var mode = ["book", "waitlist", "question"].indexOf(q.get("intent")) > -1 ? q.get("intent") : "book";
     var qp = q.get("program");
     if (qp && (qp === "private" || isActive(qp))) $("#f-program").value = qp;
     if (q.get("addon") && formLang() === "es") $("#f-addon").value = q.get("addon");
     if (q.get("who")) { var rw = form.querySelector('input[name="who"][value="' + q.get("who") + '"]'); if (rw) rw.checked = true; }
     if (q.get("grupo") && !form.message.value) form.message.value = q.get("grupo").slice(0, 300);
+    if (q.get("addon") && !/^(0|4|8)$/.test(q.get("addon"))) $("#f-addon").value = "0";
     if (q.get("waitlist")) form.message.value = ES ? "Avísame cuando abra el curso " + q.get("waitlist") + "." : "Let me know when the " + q.get("waitlist") + " course opens.";
-    toggleMinor(); updateForm();
+    toggleMinor(); setMode(mode); drawPlans();
+    $$("[data-mode]").forEach(function (b) { b.addEventListener("click", function () { setMode(b.dataset.mode); }); });
+    $("#bkMsgBtn").addEventListener("click", function () { openMsg(true); form.message.focus(); });
 
     form.addEventListener("change", function (e) {
-      if (e.target.name === "lang") fillProgramSelect();
-      if (e.target.name === "who") toggleMinor();
-      if (["program", "addon", "intent"].indexOf(e.target.name) > -1) updateForm();
+      $("#formError").textContent = "";
+      if (e.target.name === "lang") { updateForm(); drawPlans(); }
+      if (e.target.name === "who") { toggleMinor(); if (e.target.value === "child") openMsg(true); }
+      if (e.target.name === "plan") { var v = e.target.value.split(":"); $("#f-program").value = v[0]; $("#f-addon").value = v[1] || "0"; updateForm(); drawExtras(); }
+      if (e.target.name === "extra") { $("#f-addon").value = e.target.value; updateForm(); }
     });
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var err = $("#formError");
+      if (form.intent.value === "book" && !form.program.value) { err.textContent = ES ? "Elige primero las clases que quieres." : "First choose the classes you want."; ($("#bkPlanWrap").hidden ? form : $("#bkPlanWrap")).scrollIntoView({ behavior: "smooth", block: "start" }); return; }
       if (!form.name.value.trim()) { err.textContent = ES ? "Escribe tu nombre." : "Enter your name."; form.name.focus(); return; }
       if (!validEmail(form)) { err.textContent = ES ? "Escribe un email válido, por ejemplo nombre@correo.com." : "Enter a valid email, e.g. name@mail.com."; form.email.focus(); return; }
       if (!formLang()) { err.textContent = ES ? "Elige qué idioma quieres aprender." : "Choose which language you want to learn."; return; }
@@ -236,7 +283,7 @@
       if (formLang() !== "es" && (p === "private" || a !== "0")) { err.textContent = ES ? "Las clases privadas son solo de español." : "Private classes are Spanish only."; return; }
       if (!form.privacy.checked) { err.textContent = ES ? "Acepta la política de privacidad para enviar la solicitud." : "Accept the privacy policy to send your request."; return; }
       err.textContent = "";
-      var fd = new FormData(form); fd.append("site_lang", D.lang); fd.append("form", "contacto");
+      var fd = new FormData(form); fd.delete("plan"); fd.delete("extra"); fd.append("site_lang", D.lang); fd.append("form", "contacto");
       var key = p + ":" + (p === "private" ? a : a || "0");
       var link = intent === "book" && p ? D.paymentLinks[key] : "";
       var btn = $("#f-submit"); if (btn.disabled) return; btn.disabled = true;

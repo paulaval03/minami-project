@@ -74,7 +74,7 @@ function privateCards(lang) {
         <dt>${es ? "Temario" : "Syllabus"}</dt><dd>${es ? "100 % personalizado" : "Fully personalised"}</dd>
         <dt>${es ? "Duración" : "Length"}</dt><dd>50 min</dd>
         <dt>${es ? "Modalidad" : "Mode"}</dt><dd>${es ? "Online, en directo" : "Online, live"}</dd>
-        <dt>${es ? "Precio" : "Price"}</dt><dd class="price">${esc(priceText(pk.price, lang))}</dd>
+        <dt>${es ? "Precio" : "Price"}</dt><dd class="price" data-fp="${pk.n}">${esc(priceText(pk.price, lang))}</dd>
       </dl>
       <a class="btn btn-ink" href="${esc(contactUrl(lang, { lang: "es", program: "private", addon: String(pk.n), intent: "book" }))}">${es ? "Reserva tus clases" : "Book your classes"}</a>
     </article>`).join("");
@@ -97,7 +97,7 @@ export function mcDate(m, lang) {
   const loc = lang === "es" ? "es-ES" : "en-GB";
   const f = d.toLocaleDateString(loc, { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Madrid" });
   const h = d.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Madrid" });
-  return { label: f.charAt(0).toUpperCase() + f.slice(1) + ", " + h + " (hora de España)", waiting: false };
+  return { label: f.charAt(0).toUpperCase() + f.slice(1) + ", " + h + (lang === "es" ? " (hora de España)" : " (Spain time)"), waiting: false };
 }
 
 function masterclassCards(lang) {
@@ -136,9 +136,15 @@ export function renderPage(html, lang) {
   const fl = root.querySelector("#faqList"); if (fl) fl.set_content(faq(lang));
   const mc = root.querySelector("#mcList"); if (mc) mc.set_content(masterclassCards(lang));
   const ms = root.querySelector("#m-session");
-  if (ms) ms.set_content(MASTERCLASS.map((m) => `<option value="${m.id}">${esc(m.scope)} · ${esc(t(m.title, lang))} — ${esc(mcDate(m, lang).label)}</option>`).join(""));
+  if (ms) ms.set_content(MASTERCLASS.map((m) => `<option value="${m.id}"${mcDate(m, lang).waiting ? " data-waiting" : ""}>${esc(m.scope)} · ${esc(t(m.title, lang))} — ${esc(mcDate(m, lang).label)}</option>`).join(""));
   const mcs = root.querySelector("#mcSubmit");
   if (mcs) mcs.set_content(mcDate(MASTERCLASS[0], lang).waiting ? (lang === "es" ? "Apúntame a la lista de espera" : "Add me to the waiting list") : (lang === "es" ? "Guarda mi plaza" : "Save my place"));
+
+  // «Probar gratis»: dice si ya hay fecha para la próxima masterclass
+  const next = MASTERCLASS.filter((m) => m.date).sort((a, b) => a.date.localeCompare(b.date))[0];
+  root.querySelectorAll("[data-mc-status]").forEach((el) => { el.set_content(esc(lang === "es"
+    ? "Masterclass de 60 min en grupo, sin tarjeta" + (next ? ". " + mcDate(next, lang).label : ". Te aviso de la próxima fecha")
+    : "60-min group masterclass, no card needed" + (next ? ". " + mcDate(next, lang).label : ". I'll tell you the next date"))); el.removeAttribute("data-mc-status"); });
 
   // Foto de la fundadora: se usa si existe public/img/paula.jpg
   if (existsSync("public" + PHOTO)) {

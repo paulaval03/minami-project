@@ -11,5 +11,5 @@ export default defineConfig({
     // Sin salto de letra: espera un instante a la fuente buena en vez de pintar antes otra distinta
     plugins: [{ name: "fuentes-sin-salto", enforce: "pre", transform: (code, id) => id.includes("@fontsource") && id.endsWith(".css") ? code.replace(/font-display:\s*swap/g, "font-display: fallback") : null }]
   },
-  integrations: [sitemap({ filter: (page) => !page.endsWith(".com/") && !page.includes("/portal/") })]
+  integrations: [sitemap({ filter: (page) => !page.endsWith(".com/") && !page.includes("/portal/") && !["/terms/", "/privacy/"].includes(new URL(page).pathname) })]
 });

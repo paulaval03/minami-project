@@ -218,7 +218,8 @@ export const PAGES = {
 export const CTAS = {
   masterclass: { to: "masterclass", t: { es: "Masterclass gratuita", en: "Free masterclass" } },
   programas:   { to: "programas",   t: { es: "Ver cursos y precios", en: "See courses and prices" } },
-  book:        { to: "contacto",    t: { es: "Reserva tu plaza", en: "Book your place" }, q: "intent=book" },
+  free:        { to: "masterclass", t: { es: "Probar gratis", en: "Try it free" } },
+  book:        { to: "contacto",    t: { es: "Reserva tus clases", en: "Book your classes" }, q: "intent=book" },
   privateBook: { to: "contacto",    t: { es: "Reserva tus clases", en: "Book your classes" }, q: "lang=es&program=private&addon=4&intent=book" },
   contacto:    { to: "contacto",    t: { es: "Habla conmigo", en: "Talk to me" } }
 };

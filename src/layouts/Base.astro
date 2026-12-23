@@ -33,7 +33,10 @@ const alternates = page.esOnly ? [] : [
 const otherLang = es ? "en" : "es";
 const switchUrl = page.esOnly ? pageUrl("inicio", otherLang) : pageUrl(pageKey, otherLang);
 
-const cta = CTAS[page.cta] ?? CTAS.masterclass;
+// En toda la web, el mismo botón principal (reservar) y el mismo secundario (probar gratis)
+const cta = pageKey === "contacto" ? CTAS.free : pageKey === "privadas" ? CTAS.privateBook
+  : page.course || pageKey === "japones" ? { ...CTAS.book, q: new URLSearchParams({ lang: PROGRAMS.find((p) => p.id === (page.course || "ja-n5")).lang, program: page.course || "ja-n5", intent: "book" }).toString() }
+  : CTAS.book;
 const ctaHref = pageUrl(cta.to, lang) + (cta.q ? "?" + cta.q : "");
 
 const NAV = [
@@ -60,7 +63,7 @@ const clientData = {
   paymentLinks: CONFIG.paymentLinks,
   founder: CONFIG.founder,
   contactUrl: pageUrl("contacto", lang),
-  programs: PROGRAMS.map((p) => ({ id: p.id, lang: p.lang, level: p.level, name: p.name, price: p.price, soon: !!p.soon, for: p.for[lang] })),
+  programs: PROGRAMS.map((p) => ({ id: p.id, lang: p.lang, level: p.level, name: p.name, price: p.price, soon: !!p.soon, for: p.for[lang], tag: p.tag[lang] })),
   labels: {
     perMonth: es ? "/mes" : "/month",
     soon: soonLabel(lang),
@@ -176,10 +179,10 @@ const clientData = {
   </div>
 </footer>
 
-<div class="mcta">
+{pageKey !== "contacto" && <div class="mcta">
   <a class="btn btn-ink" href={ctaHref}>{cta.t[lang]}</a>
-  <button type="button" class="btn" data-finder>{es ? "Tu nivel" : "Your level"}</button>
-</div>
+  {pageKey === "masterclass" ? <button type="button" class="btn" data-finder>{es ? "Tu nivel" : "Your level"}</button> : <a class="btn" href={pageUrl("masterclass", lang)}>{CTAS.free.t[lang]}</a>}
+</div>}
 
 <dialog id="finder" aria-labelledby="finderTitle">
   <div class="dlg">

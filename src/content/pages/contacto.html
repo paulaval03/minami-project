@@ -1,15 +1,21 @@
-  <div class="wrap page-hero">
+  <div class="wrap page-hero bk-hero">
     <div>
-      <h1><span class="es">Reserva tu plaza o cuéntame qué buscas.</span><span class="en">Book your place or tell me what you're after.</span></h1>
-      <p class="lead"><span class="es">Elige tu curso y, si es de español, suma clases privadas. Todo va en una sola suscripción mensual.</span><span class="en">Choose your course and, if it's Spanish, add private classes. It all goes on one monthly subscription.</span></p>
+      <h1><span class="es">Empieza a hablar.</span><span class="en">Start speaking.</span></h1>
+      <p class="lead"><span class="es">Eliges tus clases, pagas y me propones tu horario. Lo tienes hecho en dos minutos.</span><span class="en">Choose your classes, pay and suggest your schedule. It takes two minutes.</span></p>
     </div>
   </div>
   <section class="sec" style="padding-top:0">
-    <div class="wrap contact">
+    <div class="wrap">
+      <div class="bk-modes" id="bkModes" role="group" aria-label="Qué quieres hacer / What would you like to do">
+        <button type="button" data-mode="book" aria-pressed="true"><b><span class="es">Reservar mis clases</span><span class="en">Book my classes</span></b><span><span class="es">Empiezas cuando acordemos el horario</span><span class="en">You start as soon as we agree on a time</span></span></button>
+        <a href="#/masterclass"><b><span class="es">Probar gratis</span><span class="en">Try it free</span></b><span data-mc-status></span></a>
+        <button type="button" data-mode="question" aria-pressed="false"><b><span class="es">Hacer una pregunta</span><span class="en">Ask a question</span></b><span><span class="es">Te respondo en menos de 24 horas</span><span class="en">I reply within 24 hours</span></span></button>
+      </div>
+      <div class="contact">
       <div>
         <form class="form" id="contactForm" novalidate>
-          <div><label for="f-name"><span class="es">Nombre</span><span class="en">Name</span></label><input id="f-name" name="name" required autocomplete="name"></div>
-          <div><label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email"></div>
+          <input type="hidden" id="f-intent" name="intent" value="book"><input type="hidden" id="f-program" name="program" value=""><input type="hidden" id="f-addon" name="addon" value="0">
+          <h2 class="full bk-h" data-only="book"><span class="bk-n" aria-hidden="true">1</span><span class="es">Elige tus clases</span><span class="en">Choose your classes</span></h2>
           <div class="full">
             <span class="lbl" id="l-lang"><span class="es">Quiero aprender</span><span class="en">I want to learn</span></span>
             <div class="radio-row" role="radiogroup" aria-labelledby="l-lang">
@@ -17,16 +23,18 @@
               <label><input type="radio" name="lang" value="ja"> <span class="es">Japonés</span><span class="en">Japanese</span></label>
             </div>
           </div>
-          <div><label for="f-intent"><span class="es">Quiero</span><span class="en">I want to</span></label>
-            <select id="f-intent" name="intent">
-              <option value="book" data-es="Reservar plaza" data-en="Book a place"></option>
-              <option value="waitlist" data-es="Apuntarme a una lista de espera" data-en="Join a waiting list"></option>
-              <option value="question" data-es="Hacer una pregunta" data-en="Ask a question"></option>
-            </select>
+          <div class="full" data-only="book" id="bkPlanWrap" hidden>
+            <p class="bk-founder" id="bkFounder" hidden></p>
+            <div class="bk-plans" id="bkPlans" role="radiogroup" aria-label="Clases / Classes"></div>
+            <p class="small muted bk-help"><span class="es">¿No sabes cuál es tu nivel?</span><span class="en">Not sure of your level?</span> <button type="button" class="back" data-finder><span class="es">Descúbrelo con tres preguntas</span><span class="en">Find out with three questions</span></button></p>
           </div>
-          <div><label for="f-program"><span class="es">Curso o clases</span><span class="en">Course or classes</span></label><select id="f-program" name="program"></select></div>
-          <div class="full" id="addonRow" hidden><label for="f-addon"><span class="es">Clases privadas de español</span><span class="en">Private Spanish classes</span></label><select id="f-addon" name="addon"></select></div>
-          <div class="full summary" id="f-summary" hidden aria-live="polite"></div>
+          <div class="full" data-only="book" id="addonRow" hidden>
+            <span class="lbl" id="l-addon"><span class="es">¿Quieres avanzar más rápido? Suma clases privadas al curso</span><span class="en">Want to progress faster? Add private classes to your course</span></span>
+            <div class="radio-row" id="bkExtras" role="radiogroup" aria-labelledby="l-addon"></div>
+          </div>
+          <h2 class="full bk-h" data-only="book"><span class="bk-n" aria-hidden="true">2</span><span class="es">Tus datos</span><span class="en">Your details</span></h2>
+          <div><label for="f-name"><span class="es">Nombre</span><span class="en">Name</span></label><input id="f-name" name="name" required autocomplete="name"></div>
+          <div><label for="f-email">Email</label><input id="f-email" name="email" type="email" required autocomplete="email"></div>
           <div class="full">
             <span class="lbl" id="l-who"><span class="es">¿Para quién es?</span><span class="en">Who is it for?</span></span>
             <div class="radio-row" role="radiogroup" aria-labelledby="l-who">
@@ -37,10 +45,17 @@
           <div class="full note" id="minorNote" hidden>
             <span class="es">Si el alumno es menor, rellena el formulario como madre, padre o tutor e indica su edad en el mensaje.</span><span class="en">If the student is a minor, please fill in this form as their parent or guardian and include their age in the message.</span>
           </div>
-          <div class="full"><label for="f-msg"><span class="es">¿Qué te gustaría conseguir?</span><span class="en">What would you like to achieve?</span></label><textarea id="f-msg" name="message" data-ph-es="Por ejemplo: me mudo a Málaga en marzo y quiero poder hacer mis gestiones en español." data-ph-en="For example: I'm moving to Málaga in March and want to handle my paperwork in Spanish."></textarea></div>
+          <div class="full" id="bkMsgOpen" data-only="book"><button type="button" class="back" id="bkMsgBtn" aria-expanded="false" aria-controls="bkMsg"><span class="es">+ Añadir un comentario (opcional)</span><span class="en">+ Add a comment (optional)</span></button></div>
+          <div class="full" id="bkMsg"><label for="f-msg"><span class="es">¿Qué te gustaría conseguir?</span><span class="en">What would you like to achieve?</span></label><textarea id="f-msg" name="message" data-ph-es="Por ejemplo: me mudo a Málaga en marzo y quiero poder hacer mis gestiones en español." data-ph-en="For example: I'm moving to Málaga in March and want to handle my paperwork in Spanish."></textarea></div>
+          <div class="full summary" id="f-summary" hidden aria-live="polite"></div>
           <div class="full"><label class="check"><input type="checkbox" name="privacy" required> <span><span class="es">He leído y acepto la</span><span class="en">I have read and accept the</span> <a href="#/privacidad"><span class="es">política de privacidad</span><span class="en">privacy policy</span></a></span></label></div>
           <p class="full small" id="formError" role="alert" style="color:var(--accent);margin:0"></p>
-          <div class="full"><button class="btn btn-ink" type="submit" id="f-submit"></button></div>
+          <div class="full"><button class="btn btn-ink bk-go" type="submit" id="f-submit"></button>
+            <ul class="bk-trust" data-only="book">
+              <li><span class="es">Sin permanencia: cancelas cuando quieras</span><span class="en">No lock-in: cancel whenever you like</span></li>
+              <li><span class="es">Pago seguro con Stripe</span><span class="en">Secure payment with Stripe</span></li>
+            </ul>
+          </div>
         </form>
         <div class="ok" id="formOk" role="status">
           <h3><span class="es">Solicitud enviada.</span><span class="en">Request sent.</span></h3>
@@ -48,12 +63,23 @@
         </div>
       </div>
       <aside class="side">
+        <div data-only="book">
+          <h3 class="bk-next-h"><span class="es">Qué pasa después</span><span class="en">What happens next</span></h3>
+          <ol class="bk-next">
+            <li><b><span class="es">Pagas en Stripe</span><span class="en">You pay on Stripe</span></b><span class="es">Con tarjeta, en su página segura.</span><span class="en">By card, on their secure page.</span></li>
+            <li><b><span class="es">Entras en tu área de alumno</span><span class="en">You get your student area</span></b><span class="es">Te llega por email el enlace para crear tu contraseña.</span><span class="en">You receive an email with a link to create your password.</span></li>
+            <li><b><span class="es">Acordamos el horario</span><span class="en">We agree on a schedule</span></b><span class="es">Me propones tus horas desde ahí y empezamos.</span><span class="en">You suggest your times there and we begin.</span></li>
+          </ol>
+        </div>
+        <figure class="bk-quote">
+          <blockquote><span class="es">«Paula es una profesora realmente amable y paciente. He aprendido mucho de ella durante mis lecciones de español».</span><span class="en">“Paula is a really kind and patient teacher. I've learned a lot from her in my Spanish lessons.”</span></blockquote>
+          <figcaption class="small muted"><span class="es">Timeo · Dubái · clases privadas</span><span class="en">Timeo · Dubai · private classes</span></figcaption>
+        </figure>
         <dl>
           <dt>Email</dt><dd><a href="mailto:hola@minami-project.com">hola@minami-project.com</a></dd>
-          <dt><span class="es">Respuesta</span><span class="en">Reply</span></dt><dd><span class="es">En menos de 24 horas</span><span class="en">Within 24 hours</span></dd>
-          <dt><span class="es">Horario de clases</span><span class="en">Class times</span></dt><dd><span class="es">Lunes a viernes de 8:00 a 22:00, hora de España (CET). Te confirmo la hora equivalente en tu zona horaria.</span><span class="en">Monday to Friday 8:00–22:00, Spain time (CET). I'll confirm the equivalent time in your time zone.</span></dd>
+          <dt><span class="es">Horario de clases</span><span class="en">Class times</span></dt><dd><span class="es">Lunes a viernes de 8:00 a 22:00, hora de España. En tu área ves todo en tu hora.</span><span class="en">Monday to Friday 8:00–22:00, Spain time. Your student area shows everything in your time.</span></dd>
         </dl>
-        <p class="small muted" style="margin-top:1.5rem"><span class="es">¿No sabes qué programa elegir?</span><span class="en">Not sure which programme?</span> <button type="button" class="back" style="margin:0;padding:0" data-finder><span class="es">Encuentra tu nivel</span><span class="en">Find your level</span></button></p>
       </aside>
+      </div>
     </div>
   </section>
