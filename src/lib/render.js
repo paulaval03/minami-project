@@ -24,12 +24,12 @@ function courseCards(lang, which) {
   return PROGRAMS.filter((p) => p.lang === which).map((p) => {
     if (p.soon) {
       return `<article class="pcard soon">
-        <span class="lv">${esc(p.level)}</span>
-        <span class="badge">${soonLabel(lang)}</span>
+        <span class="lv">${esc(p.level)} <span class="badge">${soonLabel(lang)}</span></span>
         <h4>${esc(p.name)}</h4>
         <p class="tag">${esc(t(p.tag, lang))}</p>
         <p class="for">${esc(t(p.for, lang))}</p>
         <a class="btn" href="${esc(contactUrl(lang, { lang: p.lang, intent: "waitlist", waitlist: p.level }))}">${es ? "Avísame cuando abra" : "Tell me when it opens"}</a>
+        <span class="pcard-more muted">${es ? "Te escribo cuando haya plazas" : "I'll write when places open"}</span>
       </article>`;
     }
     const inc = INCLUDES[p.lang];
@@ -38,8 +38,8 @@ function courseCards(lang, which) {
     const addon = p.lang === "es" ? `<fieldset class="addon">
           <legend>${es ? "Añade clases privadas" : "Add private classes"}</legend>
           <label><input type="radio" name="addon-${n}" value="0" checked> ${es ? "Solo el curso" : "Course only"}</label>
-          <label><input type="radio" name="addon-${n}" value="4"> ${esc(addonLabel(4, lang))}</label>
-          <label><input type="radio" name="addon-${n}" value="8"> ${esc(addonLabel(8, lang))}</label>
+          <label><input type="radio" name="addon-${n}" value="4"> <span>${esc(addonLabel(4, lang).split("+")[0])}<span>+${esc(addonLabel(4, lang).split("+")[1])}</span></span></label>
+          <label><input type="radio" name="addon-${n}" value="8"> <span>${esc(addonLabel(8, lang).split("+")[0])}<span>+${esc(addonLabel(8, lang).split("+")[1])}</span></span></label>
         </fieldset>` : "";
     return `<article class="pcard" data-course="${p.id}" data-base="${base}">
         <span class="lv">${esc(p.level)}</span>
@@ -199,7 +199,7 @@ export function courseHtml(id, lang) {
   const privates = ja ? "" : `
     <section class="sec"><div class="wrap">
       <h2>${es ? "¿Quieres ir más rápido?" : "Want to go faster?"}</h2>
-      <p>${es ? `Añade a tu curso 4 u 8 clases privadas de 50 min al mes (${esc(addonLabel(4, lang).split("·")[1].trim())} o ${esc(addonLabel(8, lang).split("·")[1].trim())}), con temario hecho a tu medida.` : `Add 4 or 8 private 50-minute classes a month to your course (${esc(addonLabel(4, lang).split("·")[1].trim())} or ${esc(addonLabel(8, lang).split("·")[1].trim())}), with a syllabus built around you.`}</p>
+      <p>${es ? `Añade a tu curso 4 u 8 clases privadas de 50 min al mes (${esc(priceText("priv4", lang))} o ${esc(priceText("priv8", lang))}), con temario hecho a tu medida.` : `Add 4 or 8 private 50-minute classes a month to your course (${esc(priceText("priv4", lang))} or ${esc(priceText("priv8", lang))}), with a syllabus built around you.`}</p>
       <a class="link" href="${esc(pageUrl("privadas", lang))}">${es ? "Ver clases privadas" : "See private classes"}</a>
     </div></section>`;
   return `

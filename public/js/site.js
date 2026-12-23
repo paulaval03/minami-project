@@ -26,12 +26,12 @@
 
   /* ---------- Precio fundador: se ofrece mientras queden plazas ---------- */
   var founderLeft = null; // null = aún no se sabe; se trata como disponible
-  function founderOff(a) { // descuento mensual en euros de ese pack (0 si no hay o ya se han cubierto las plazas)
+  function founderOff(a) { // descuento mensual en euros de ese pack (0 si no hay o ya se han cubierto las plazas). Solo para las privadas por separado: sumadas a un curso no llevan descuento
     var F_ = D.founder;
     if (!F_ || !F_.enabled || founderLeft === 0 || !F_.prices || !F_.prices[a] || !F_.codes || !F_.codes[a]) return 0;
     return Math.max(0, addonPrice(a) - F_.prices[a]);
   }
-  if (D.founder && D.founder.enabled && window.fetch && ($("#contactForm") || $(".founder-note") || $("[data-fp]"))) {
+  if (D.founder && D.founder.enabled && window.fetch && ($("#contactForm") || $(".founder-note") || $("[data-fp]") || $("[data-addp]"))) {
     fetch("/api/public/founder").then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
       if (!r || typeof r.left !== "number") return;
       founderLeft = r.left;
@@ -46,6 +46,11 @@
     $$("[data-fp]").forEach(function (el) {
       var n = el.dataset.fp, off = founderOff(n), full = addonPrice(n);
       el.innerHTML = (off ? "<s>" + esc(eur(full)) + "</s> " : "") + esc(perMonth(full - off)) + (off ? ' <span class="badge">' + (ES ? "Precio fundador" : "Founding price") + "</span>" : "");
+    });
+    // Precios sueltos de las privadas en los textos
+    $$("[data-addp]").forEach(function (el) {
+      var n = el.dataset.addp, off = founderOff(n), full = addonPrice(n);
+      el.innerHTML = (off ? "<s>" + esc(eur(full)) + "</s> " : "") + esc(perMonth(full - off));
     });
   }
   drawFounderPrices();
@@ -64,8 +69,7 @@
     var r = e.target.closest && e.target.closest(".addon input");
     if (!r) return;
     var card = r.closest("[data-course]");
-    var total = Number(card.dataset.base) + addonPrice(r.value);
-    $("[data-total]", card).textContent = perMonth(total);
+    $("[data-total]", card).textContent = perMonth(Number(card.dataset.base) + addonPrice(r.value));
     $("[data-buy]", card).href = contactUrl({ lang: "es", program: card.dataset.course, addon: r.value, intent: "book" });
   });
 
@@ -160,6 +164,10 @@
       mcList = r.sessions; if (!mcList.length) throw new Error("mc");
       var n = mcList.filter(function (x) { return x.left > 0; })[0];
       if (n) $$("[data-mc-next]").forEach(function (el) { el.textContent = ES ? "Próxima: " + mcDay(n).toLowerCase() + ", " + mcHour(n) + " (hora de España)" : "Next: " + mcDay(n) + ", " + mcHour(n) + " (Spain time)"; });
+      if (n) $$("[data-mc-date]").forEach(function (el) {
+        var part = function (o) { return esc(cap(mcWhen(n, "Europe/Madrid", o))); }, loc = mcLocal(n);
+        el.innerHTML = "<b>" + part({ day: "numeric" }) + "</b><span><strong>" + part({ month: "long" }) + "</strong>" + part({ weekday: "long" }) + ", " + esc(mcHour(n)) + (ES ? " (hora de España)" : " (Spain time)") + (loc ? "<br>" + (ES ? "En tu hora: " : "Your time: ") + esc(loc) : "") + "</span>";
+      });
       drawMc(sel);
     }).catch(mcFail);
   }
@@ -222,15 +230,15 @@
     var f = $("#bkFounder"), show = lang === "es" && (founderOff("4") || founderOff("8"));
     f.hidden = !show;
     if (show) f.innerHTML = "<b>" + (ES ? "Precio fundador." : "Founding price.") + "</b> " + esc(founderLeft
-      ? (ES ? (founderLeft === 1 ? "Queda 1" : "Quedan " + founderLeft) + " de " + D.founder.seats + " plazas en clases privadas. Lo mantienes mientras sigas suscrito."
-            : founderLeft + " of " + D.founder.seats + " places left on private classes. You keep it for as long as you stay subscribed.")
-      : (ES ? "En clases privadas, para las " + D.founder.seats + " primeras personas. Lo mantienes mientras sigas suscrito." : "On private classes, for the first " + D.founder.seats + " people. You keep it for as long as you stay subscribed."));
+      ? (ES ? (founderLeft === 1 ? "Queda 1" : "Quedan " + founderLeft) + " de " + D.founder.seats + " plazas en clases privadas por separado. Lo mantienes mientras sigas suscrito."
+            : founderLeft + " of " + D.founder.seats + " places left on private classes on their own. You keep it for as long as you stay subscribed.")
+      : (ES ? "En clases privadas por separado, para las " + D.founder.seats + " primeras personas. Lo mantienes mientras sigas suscrito." : "On private classes on their own, for the first " + D.founder.seats + " people. You keep it for as long as you stay subscribed."));
     drawExtras();
   }
   function drawExtras() {
     var ad = $("#f-addon").value;
     $("#bkExtras").innerHTML = ["0", "4", "8"].map(function (n) {
-      return '<label><input type="radio" name="extra" value="' + n + '"' + (ad === n ? " checked" : "") + "> <span>" + (n === "0" ? (ES ? "Solo el curso" : "Course only") : (ES ? "+ " + n + " clases · " : "+ " + n + " classes · ") + priceHtml(addonPrice(n), founderOff(n))) + "</span></label>";
+      return '<label><input type="radio" name="extra" value="' + n + '"' + (ad === n ? " checked" : "") + "> <span>" + (n === "0" ? (ES ? "Solo el curso" : "Course only") : (ES ? "+ " + n + " clases · " : "+ " + n + " classes · ") + priceHtml(addonPrice(n), 0)) + "</span></label>";
     }).join("");
   }
   function setMode(m) {
@@ -259,7 +267,7 @@
     var sum = $("#f-summary"), total = 0;
     if (lines.length) {
       total = lines.reduce(function (a, l) { return a + l[1]; }, 0);
-      var off = founderOff(ad.value), full = total;
+      var off = p === "private" ? founderOff(ad.value) : 0, full = total;
       if (off) { lines.push([ES ? "Precio fundador" : "Founding price", -off]); total -= off; }
       sum.innerHTML = '<p class="lbl">' + (ES ? "Tu suscripción mensual" : "Your monthly subscription") + "</p><ul>" +
         lines.map(function (l) { return "<li" + (l[1] < 0 ? ' class="sum-off"' : "") + "><span>" + esc(l[0]) + "</span><span>" + (l[1] < 0 ? "−" : "") + esc(perMonth(Math.abs(l[1]))) + "</span></li>"; }).join("") +
@@ -326,8 +334,8 @@
           location.href = link + (link.indexOf("?") > -1 ? "&" : "?") + "prefilled_email=" + encodeURIComponent(form.email.value) +
             "&client_reference_id=" + encodeURIComponent(key.replace(":", "_") + "_" + D.lang) +
             "&locale=" + D.lang + // la página de pago, en el idioma de la web
-            // Precio fundador de las privadas: el código se aplica solo (Stripe lo rechaza si ya se agotó)
-            (founderOff(a) ? "&prefilled_promo_code=" + encodeURIComponent(D.founder.codes[a]) : "");
+            // Precio fundador (solo privadas por separado): el código se aplica solo (Stripe lo rechaza si ya se agotó)
+            (key.indexOf("private:") === 0 && founderOff(a) ? "&prefilled_promo_code=" + encodeURIComponent(D.founder.codes[a]) : "");
           return;
         }
         form.hidden = true;
@@ -367,8 +375,8 @@
       h = '<h2 id="finderTitle" style="font-size:1.8rem">' + (ES ? "¿Cómo prefieres aprender?" : "How would you like to learn?") + '</h2><div class="opts">' +
         opt("0", (ES ? "En grupo · " : "In a group · ") + perMonth(c), ES ? "Hasta 6 personas de tu nivel, con conversación semanal y tutorías" : "Up to 6 people at your level, with weekly conversation and tutorials") +
         opt("p", (ES ? "Clases privadas · desde " : "Private classes · from ") + perMonth(addonPrice("4") - founderOff("4")), ES ? "Solo para ti, a tu ritmo y con temario a medida" : "Just you, at your own pace, with a syllabus made for you") +
-        opt("4", (ES ? "Grupo + 4 privadas al mes · " : "Group + 4 private a month · ") + perMonth(c + addonPrice("4") - founderOff("4")), ES ? "Avanza con el grupo y resuelve tus dudas a solas" : "Move forward with the group and work on your own doubts one to one") +
-        opt("8", (ES ? "Grupo + 8 privadas al mes · " : "Group + 8 private a month · ") + perMonth(c + addonPrice("8") - founderOff("8")), ES ? "Lo más intensivo" : "The most intensive option") + "</div>" + back();
+        opt("4", (ES ? "Grupo + 4 privadas al mes · " : "Group + 4 private a month · ") + perMonth(c + addonPrice("4")), ES ? "Avanza con el grupo y resuelve tus dudas a solas" : "Move forward with the group and work on your own doubts one to one") +
+        opt("8", (ES ? "Grupo + 8 privadas al mes · " : "Group + 8 private a month · ") + perMonth(c + addonPrice("8")), ES ? "Lo más intensivo" : "The most intensive option") + "</div>" + back();
     } else {
       var lv, name, desc, price, cta, q, soon = false;
       if (F.prog === "private" || F.addon === "p") {
@@ -383,7 +391,7 @@
           cta = ES ? "Avísame cuando abra" : "Tell me when it opens";
           q = { lang: F.lang, intent: "waitlist", waitlist: p.level, who: F.who };
         } else {
-          price = perMonth(priceOf(p.id) + addonPrice(F.addon) - (F.addon !== "0" ? founderOff(F.addon) : 0)) + (F.addon !== "0" ? (ES ? " (curso + " + F.addon + " clases privadas)" : " (course + " + F.addon + " private classes)") : "");
+          price = perMonth(priceOf(p.id) + addonPrice(F.addon)) + (F.addon !== "0" ? (ES ? " (curso + " + F.addon + " clases privadas)" : " (course + " + F.addon + " private classes)") : "");
           cta = ES ? "Reserva tu plaza" : "Book your place";
           q = { lang: F.lang, program: p.id, addon: F.addon, intent: "book", who: F.who };
         }

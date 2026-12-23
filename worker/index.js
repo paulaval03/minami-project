@@ -644,7 +644,7 @@ async function mcPrepare(env, origin) {
   let made = 0;
   for (const s of await mcUpcoming(env)) {
     if (s.ev?.gcal_id && s.ev.start === s.start) continue;
-    if (made++ >= 3) return; // pocas por vez
+    if (made++ >= 6) return; // pocas por vez
     if (s.ev?.gcal_id) await deleteBookingEvent(env, s.ev.gcal_id); // ha cambiado la hora en site.js
     const t = mcTopic(s.mc);
     const ev = await createBookingEvent(env, { start: s.start, minutes: s.minutes, title: `MINAMI · Masterclass · ${t.scope}`, origin, description: `${t.title.es}\nApuntados: ${origin.replace(/^https?:\/\//, "")}/portal/admin (Calendario)` });
@@ -953,7 +953,7 @@ async function stripeWebhook(req, env, url, ctx) {
     const ref = parseRef(o.client_reference_id);
     const amountOk = ref && o.amount_subtotal === expectedCents(ref.program, ref.n);
     const discountC = Math.max(0, Math.round(Number(o.total_details?.amount_discount) || 0)); // cupón aplicado al pagar
-    const isFounder = !!ref && discountC > 0 && discountC === founderCents(ref.n); // otros cupones no se guardan: pueden valer solo un mes
+    const isFounder = ref?.program === "private" && discountC > 0 && discountC === founderCents(ref.n); // otros cupones no se guardan: pueden valer solo un mes
     const lang = ref ? ref.lang : (String(o.locale || "").startsWith("es") ? "es" : "en");
     let u = await env.DB.prepare(`SELECT * FROM users WHERE email = ?`).bind(email).first();
     if (u && u.role !== "student") return json({ ok: true, skipped: "not_student" });
@@ -1785,6 +1785,7 @@ async function api(req, env, url, ctx) {
       // Precio fundador: si ya tenía un descuento de Stripe y el pack no cambia, se respeta el importe
       let disc = oldEnr?.discount_c || 0;
       if (b.founder !== undefined) disc = b.founder ? (disc && oldEnr.private_n === privateN ? disc : founderCents(privateN)) : 0;
+      if (b.program !== "private") disc = 0; // las privadas sumadas a un curso no llevan descuento
       if (m === "POST") {
         const u = await env.DB.prepare(`SELECT id FROM users WHERE id = ? AND role = 'student'`).bind(intOrNull(b.user_id)).first();
         if (!u) return err(400, "invalid");

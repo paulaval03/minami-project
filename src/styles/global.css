@@ -184,7 +184,7 @@ p{margin:0 0 1em;max-width:48rem;text-wrap:pretty}
 @media (max-width:860px){.quotes{grid-template-columns:1fr}}
 
 /* Band */
-.band{background:var(--accent-soft);padding:clamp(2rem,5vw,3.5rem);display:flex;flex-wrap:wrap;gap:1.5rem 3rem;align-items:center;justify-content:space-between}
+.band{border-top:2px solid var(--ink);padding:clamp(2rem,4vw,3rem) 0 0;display:flex;flex-wrap:wrap;gap:1.5rem 3rem;align-items:center;justify-content:space-between}
 .band h2{margin:0 0 .3rem;font-size:clamp(1.6rem,3vw,2.3rem)}
 .band p{margin:0}
 .closing{text-align:left}
@@ -261,7 +261,7 @@ p{margin:0 0 1em;max-width:48rem;text-wrap:pretty}
 
 /* Próximamente, suscripción y extras */
 .badge{display:inline-block;font:500 .78rem/1.4 var(--sans);letter-spacing:.03em;border:1px solid var(--mute);color:var(--mute);border-radius:999px;padding:.12rem .6rem;vertical-align:middle;margin-left:.6rem;white-space:nowrap}
-.pcard > .badge{margin:.6rem 0 0;align-self:flex-start}
+.pcard.soon .lv{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap}.pcard.soon .badge{margin:0}
 .lvl.soon .code,.ladder li.soon b{color:var(--mute)}
 .pcard .inc-h{font-weight:600;font-size:.92rem;margin:0 0 .2rem}
 .addon{border:1px solid var(--line);border-radius:2px;padding:.7rem 1rem 1rem;margin:0 0 1rem;display:grid;gap:.5rem}
@@ -911,3 +911,18 @@ main .wrap>p.small,main .pgroup>p.small,.founder-note p,.faq p{max-width:none}
 @media (max-width:860px){.start3{grid-template-columns:1fr}}
 @media (max-width:560px){.mc-dates{grid-template-columns:1fr}}
 .p-mc{grid-column:1/-1;margin-top:.3rem}.p-mc summary{cursor:pointer;color:var(--mute)}.p-mc ul{margin:.4rem 0 0;padding-left:1.1rem}
+.ap s,.total s,[data-addp] s{color:var(--mute);font-weight:400}.total s{font-size:.95rem}.total .badge{margin-left:.3rem}
+.next2{display:grid;grid-template-columns:1fr 1fr}
+.next2>div{display:flex;flex-direction:column;align-items:flex-start;padding-right:clamp(1.5rem,5vw,4.5rem)}
+.next2>div+div{border-left:1px solid var(--line);padding:0 0 0 clamp(1.5rem,5vw,4.5rem)}
+.next2 h2{margin:0 0 .6rem;max-width:15ch}
+.next2-pick{display:grid;grid-template-columns:1fr 1fr;gap:1px;width:100%;margin-top:auto;background:var(--ink);border:1px solid var(--ink)}
+.next2-pick button{display:flex;flex-direction:column;align-items:flex-start;gap:.9rem;padding:1.4rem 1.3rem 1.2rem;border:0;border-radius:0;background:var(--paper-2);color:var(--ink);font:inherit;text-align:left;cursor:pointer;transition:background-color .2s,color .2s}
+.next2-pick button:hover,.next2-pick button:focus-visible{background:var(--ink);color:var(--paper)}
+.next2-pick b{font:600 clamp(1.5rem,2.6vw,2rem)/1.1 var(--serif)}
+.next2-pick em{font-style:normal;font-weight:500;font-size:.95rem;text-decoration:underline;text-underline-offset:.3em}
+.next2-date{display:flex;align-items:center;gap:1.2rem;margin:auto 0 1.4rem;padding-top:.6rem;color:var(--mute);line-height:1.5}
+.next2-date b{font:600 clamp(4.2rem,8vw,6.4rem)/.85 var(--serif);color:var(--ink)}
+.next2-date strong{display:block;font:600 1.5rem/1.2 var(--serif);color:var(--ink)}
+@media (max-width:860px){.next2{grid-template-columns:1fr;gap:3rem}.next2>div{padding:0}.next2>div+div{border-left:0;border-top:1px solid var(--line);padding:3rem 0 0}.next2-pick{margin-top:.8rem}.next2-date{margin-top:.4rem}}
+.badge[hidden]{display:none}

@@ -17,7 +17,7 @@ export const CONFIG = {
   },
   founder: {
     enabled: true, seats: "10",
-    // Precio fundador de las privadas (el curso no tiene descuento). Códigos promocionales de Stripe:
+    // Precio fundador de las privadas por separado (ni el curso ni las privadas sumadas a un curso tienen descuento). Códigos promocionales de Stripe:
     // la web los añade solos al enlace de pago; en Stripe, cada código limitado a 10 usos.
     prices: { 4: 40, 8: 80 },
     codes: { 4: "FUNDADOR4", 8: "FUNDADOR8" }
@@ -185,7 +185,7 @@ export const FAQ = [
   { q: { es: "¿Y si no puedo asistir a la masterclass?", en: "What if I can't attend the masterclass?" }, a: { es: "La masterclass no se graba. Apúntate a otra fecha: hay cuatro al mes.", en: "The masterclass isn't recorded. Pick another date: there are four a month." } },
   { q: { es: "¿Puedo cambiar de grupo?", en: "Can I change groups?" }, a: { es: "Sí, a otro grupo del mismo nivel, avisando con al menos una semana de antelación y siempre que haya plaza.", en: "Yes, to another group at the same level, with at least one week's notice and subject to availability." } },
   { q: { es: "¿Hay grupos para adolescentes?", en: "Are there groups for teenagers?" }, a: { es: "En japonés, los grupos se separan por edad: 8–12, 13–15, 16–18 y adultos.", en: "In Japanese, groups are split by age: 8–12, 13–15, 16–18 and adults." } },
-  { q: { es: "¿Qué es el precio fundador?", en: "What is the founding price?" }, a: { es: "Un descuento en las clases privadas para las 10 primeras personas que las contraten: 40 € al mes las 4 clases (en vez de 50 €) y 80 € las 8 (en vez de 95 €), mientras mantengan la suscripción. Vale también si las añades a un curso; los cursos no tienen descuento. Se aplica solo al pagar.", en: "A discount on private classes for the first 10 people who sign up for them: €40 a month for 4 classes (instead of €50) and €80 for 8 (instead of €95), for as long as they keep their subscription. It also applies if you add them to a course; courses have no discount. It is applied automatically at checkout." } }
+  { q: { es: "¿Qué es el precio fundador?", en: "What is the founding price?" }, a: { es: "Un descuento en las clases privadas para las 10 primeras personas que las contraten: 40 € al mes las 4 clases (en vez de 50 €) y 80 € las 8 (en vez de 95 €), mientras mantengan la suscripción. Es para las clases privadas por separado: los cursos, y las privadas sumadas a un curso, no tienen descuento. Se aplica solo al pagar.", en: "A discount on private classes for the first 10 people who sign up for them: €40 a month for 4 classes (instead of €50) and €80 for 8 (instead of €95), for as long as they keep their subscription. It's for private classes on their own: courses, and private classes added to a course, have no discount. It is applied automatically at checkout." } }
 ];
 
 /* Páginas: URL por idioma, título y descripción. `esOnly` = solo existe en español. */

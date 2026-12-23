@@ -83,7 +83,7 @@ Cada cambio que subas a GitHub se publica solo.
 
 - Huecos de tutoría: panel → Ajustes. Cada alumno de curso reserva como máximo 2 al mes por curso, con 24 h de antelación; los huecos que coinciden con una clase no se ofrecen. Tabla `bookings`.
 - Tarea programada cada 15 min (`triggers.crons` en `wrangler.jsonc`): trae al panel las clases sueltas canceladas o movidas directamente en Google Calendar, y las tutorías borradas o movidas allí.
-- Precio fundador: `CONFIG.founder` (precios y códigos promocionales de Stripe). La web añade `prefilled_promo_code` al enlace de pago cuando hay privadas.
+- Precio fundador: `CONFIG.founder` (precios y códigos promocionales de Stripe). La web añade `prefilled_promo_code` al enlace de pago solo en las privadas por separado; sumadas a un curso no llevan descuento.
 
 ### Chat y propuestas de horario
 
@@ -114,7 +114,7 @@ Cada cambio que subas a GitHub se publica solo.
 - Reserva guiada (`contacto.html` + `site.js`): tres modos (`book`, `question`, `waitlist`) y tarjetas dibujadas desde `PROGRAMS`; los campos ocultos `#f-intent`, `#f-program` y `#f-addon` guardan el valor. Los enlaces con `?lang=&program=&addon=&intent=` siguen valiendo. El botón de cabecera y de móvil es siempre reservar + probar gratis (`CTAS`).
 - `/terms/` y `/privacy/`: direcciones únicas para Stripe; llevan a la versión en el idioma en que se veía la web.
 - Plazas de precio fundador: `settings.founder_used` cuenta los pagos con el descuento (los dos packs juntos) y `/api/public/founder` devuelve las que quedan de `CONFIG.founder.seats`. A 0, el formulario deja de mostrarlo, no se añade el código al enlace de pago y se oculta el aviso de precios (la pregunta frecuente hay que quitarla a mano).
-- Precio fundador: `enrollments.discount_c` (céntimos/mes). Lo pone el webhook del pago si el descuento coincide con el de `CONFIG.founder`, o la casilla de la ficha. Solo es informativo: lo que se cobra lo decide Stripe.
+- Precio fundador: `enrollments.discount_c` (céntimos/mes). Lo pone el webhook del pago si son privadas por separado y el descuento coincide con el de `CONFIG.founder`, o la casilla de la ficha. Solo es informativo: lo que se cobra lo decide Stripe.
 - Baja: `enrollments.ends_at` (ms; NULL = sin fin) lo pone el webhook `customer.subscription.updated` o la ficha («Último día con clases»). `beforeEnd()` quita las clases posteriores en todas partes; en Google se acorta la misma serie (UNTIL).
 - `/api/student` devuelve `history` (clases dadas del último año, sin canceladas; sale de `class_log`; en grupos, desde que se creó la matrícula). La ficha del panel lo pide a `/api/admin/students/:id/history`.
 
