@@ -64,12 +64,12 @@ const SCHEMA = [
 // Columnas añadidas después de la primera versión (se crean solas en bases ya existentes)
 const COLUMNS = {
   users: { learner: "TEXT", consent_at: "INTEGER", stripe_customer: "TEXT", cal_token: "TEXT", availability: "TEXT", tz: "TEXT" },
-  enrollments: { current_unit: "INTEGER", stripe_sub: "TEXT", private_slots: "TEXT", private_start: "TEXT", ends_at: "INTEGER" },
+  enrollments: { current_unit: "INTEGER", stripe_sub: "TEXT", private_slots: "TEXT", private_start: "TEXT", ends_at: "INTEGER", discount_c: "INTEGER NOT NULL DEFAULT 0" },
   groups_: { slots: "TEXT", end_date: "TEXT", listed: "INTEGER NOT NULL DEFAULT 1" },
   messages: { file_key: "TEXT", file_name: "TEXT", file_mime: "TEXT", file_size: "INTEGER" }
 };
 // Súbelo cada vez que cambie SCHEMA o COLUMNS: así la comprobación completa solo se hace una vez por versión
-const SCHEMA_V = "2026-12-23b";
+const SCHEMA_V = "2026-12-23c";
 let schemaReady = false, schemaRun = null;
 // Las peticiones que llegan a la vez esperan a la misma comprobación en vez de lanzar cada una la suya
 function ensureSchema(db) {
@@ -813,6 +813,8 @@ function expectedCents(program, n) {
   if (base === null || base === undefined || extra === undefined) return null;
   return Math.round((base + extra) * 100);
 }
+// Descuento mensual del precio fundador en céntimos (0 si ese pack no lo tiene)
+const founderCents = (n) => { const f = CONFIG.founder?.prices?.[n], p = CONFIG.prices["priv" + n]; return f && p > f ? Math.round((p - f) * 100) : 0; };
 function parseRef(ref) {
   // Formato: <curso>_<privadas>_<idioma>, p. ej. "es-a1a2_4_en" o "private_8_es"
   const m = /^([a-z0-9-]+)_(0|4|8)_(es|en)$/.exec(ref || "");
@@ -867,6 +869,8 @@ async function stripeWebhook(req, env, url, ctx) {
     if (dup) return json({ ok: true, duplicate: true });
     const ref = parseRef(o.client_reference_id);
     const amountOk = ref && o.amount_subtotal === expectedCents(ref.program, ref.n);
+    const discountC = Math.max(0, Math.round(Number(o.total_details?.amount_discount) || 0)); // cupón aplicado al pagar
+    const isFounder = !!ref && discountC > 0 && discountC === founderCents(ref.n); // otros cupones no se guardan: pueden valer solo un mes
     const lang = ref ? ref.lang : (String(o.locale || "").startsWith("es") ? "es" : "en");
     let u = await env.DB.prepare(`SELECT * FROM users WHERE email = ?`).bind(email).first();
     if (u && u.role !== "student") return json({ ok: true, skipped: "not_student" });
@@ -877,8 +881,8 @@ async function stripeWebhook(req, env, url, ctx) {
       await env.DB.prepare(`UPDATE users SET active = 1, stripe_customer = ? WHERE id = ?`).bind(str(o.customer, 100), u.id).run();
     }
     if (amountOk) {
-      await env.DB.prepare(`INSERT INTO enrollments (user_id, program, private_n, stripe_sub, created_at) VALUES (?, ?, ?, ?, ?)`)
-        .bind(u.id, ref.program, ref.n, o.subscription, now()).run();
+      await env.DB.prepare(`INSERT INTO enrollments (user_id, program, private_n, stripe_sub, discount_c, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+        .bind(u.id, ref.program, ref.n, o.subscription, isFounder ? discountC : 0, now()).run();
     } else {
       // No sabemos con certeza qué ha comprado: se guarda la suscripción en una nota y la profesora lo revisa
       await env.DB.prepare(`UPDATE users SET notes = trim(coalesce(notes, '') || ' [Stripe ' || ? || ': revisar lo contratado]') WHERE id = ?`).bind(o.subscription, u.id).run();
@@ -894,7 +898,7 @@ async function stripeWebhook(req, env, url, ctx) {
     }
     later(notifyTeacher(env, `Nueva matrícula: ${u.name}`, [
       `${u.name} (${email}) acaba de pagar en Stripe.`,
-      amountOk ? `Lo contratado: ${comboText(ref.program, ref.n)}. Ya está en su ficha; solo falta asignarle grupo${ref.n ? " y el horario de las privadas" : ""}.`
+      amountOk ? `Lo contratado: ${comboText(ref.program, ref.n)}${discountC ? `, con ${isFounder ? "el precio fundador" : "un descuento"} (−${discountC / 100} €${isFounder ? "/mes" : ""})` : ""}. Ya está en su ficha; solo falta asignarle grupo${ref.n ? " y el horario de las privadas" : ""}.`
                : "No he podido saber con seguridad qué ha contratado (pagó sin pasar por el formulario de la web o el importe no coincide). Revísalo en Stripe y añádelo en su ficha.",
       lead?.who === "child" ? "En el formulario indicó que las clases son para su hijo o hija: pon el nombre del niño o la niña en su ficha («Si es menor»)." : "",
       lead?.message ? `Su mensaje en el formulario: ${lead.message}` : "",
@@ -1211,7 +1215,7 @@ async function api(req, env, url, ctx) {
         note: n ? { summary: n.summary || "", vocab: vocabLines(n.vocab), practice: n.practice || "" } : null }; }),
       historyDays: HISTORY_DAYS,
       enrollments: enr.map((e) => ({
-        id: e.id, ends_on: endDay(e.ends_at), renewable: !!e.stripe_sub, program: e.program, private_n: e.private_n, private_meet: e.private_meet, current_unit: e.current_unit,
+        id: e.id, ends_on: endDay(e.ends_at), renewable: !!e.stripe_sub, discount: (e.discount_c || 0) / 100, program: e.program, private_n: e.private_n, private_meet: e.private_meet, current_unit: e.current_unit,
         // En los dos idiomas: el alumno puede cambiar de idioma sin recargar
         private_schedule_es: e.private_schedule || slotsText(parseSlots(e.private_slots), "es"), private_schedule_en: e.private_schedule || slotsText(parseSlots(e.private_slots), "en"),
         private_slots: parseSlots(e.private_slots),
@@ -1647,7 +1651,7 @@ async function api(req, env, url, ctx) {
     if ((m === "POST" && !R[1]) || (m === "PUT" && R[1])) {
       const b = await body(req);
       if (!PROGRAM_IDS.includes(b.program)) return err(400, "invalid");
-      const oldEnr = R[1] ? await env.DB.prepare(`SELECT group_id, ends_at FROM enrollments WHERE id = ?`).bind(id).first() : null;
+      const oldEnr = R[1] ? await env.DB.prepare(`SELECT group_id, ends_at, private_n, discount_c FROM enrollments WHERE id = ?`).bind(id).first() : null;
       const privateN = [0, 4, 8].includes(Number(b.private_n)) ? Number(b.private_n) : 0;
       if (b.program === "private" && !privateN) return err(400, "invalid");
       const meet = str(b.private_meet, 500);
@@ -1662,15 +1666,18 @@ async function api(req, env, url, ctx) {
         const day = /^\d{4}-\d{2}-\d{2}$/.test(b.ends_on || "") ? b.ends_on : null;
         if (day !== (endDay(endsAt))) endsAt = day ? madridToUtc(isoDay(Date.parse(day) + 864e5) + "T00:00") : null;
       }
+      // Precio fundador: si ya tenía un descuento de Stripe y el pack no cambia, se respeta el importe
+      let disc = oldEnr?.discount_c || 0;
+      if (b.founder !== undefined) disc = b.founder ? (disc && oldEnr.private_n === privateN ? disc : founderCents(privateN)) : 0;
       if (m === "POST") {
         const u = await env.DB.prepare(`SELECT id FROM users WHERE id = ? AND role = 'student'`).bind(intOrNull(b.user_id)).first();
         if (!u) return err(400, "invalid");
-        const r = await env.DB.prepare(`INSERT INTO enrollments (program, group_id, private_n, private_schedule, private_meet, current_unit, private_slots, private_start, ends_at, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
-          .bind(...vals, endsAt, u.id, now()).first();
+        const r = await env.DB.prepare(`INSERT INTO enrollments (program, group_id, private_n, private_schedule, private_meet, current_unit, private_slots, private_start, ends_at, discount_c, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+          .bind(...vals, endsAt, disc, u.id, now()).first();
         gsync(ctx, env, url, [{ src: "e", ref: r.id }, vals[1] ? { src: "g", ref: vals[1] } : null]);
       } else {
-        await env.DB.prepare(`UPDATE enrollments SET program = ?, group_id = ?, private_n = ?, private_schedule = ?, private_meet = ?, current_unit = ?, private_slots = ?, private_start = ?, ends_at = ? WHERE id = ?`)
-          .bind(...vals, endsAt, id).run();
+        await env.DB.prepare(`UPDATE enrollments SET program = ?, group_id = ?, private_n = ?, private_schedule = ?, private_meet = ?, current_unit = ?, private_slots = ?, private_start = ?, ends_at = ?, discount_c = ? WHERE id = ?`)
+          .bind(...vals, endsAt, disc, id).run();
         gsync(ctx, env, url, [{ src: "e", ref: id }, vals[1] ? { src: "g", ref: vals[1] } : null,
           oldEnr?.group_id && oldEnr.group_id !== vals[1] ? { src: "g", ref: oldEnr.group_id } : null]);
       }
